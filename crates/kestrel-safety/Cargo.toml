@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-safety"
+description = "Kestrel hardened safety gate, egress/SSRF guard, secret redaction, and NTFS/POSIX ACL hardening"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kestrel-protocol.workspace = true
+regex.workspace = true
+fancy-regex.workspace = true
+url.workspace = true
+serde.workspace = true

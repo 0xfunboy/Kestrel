@@ -1,0 +1,177 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" width="100%" alt="Kestrel — a voice and screen agent for Windows, built in Rust">
+</p>
+
+<p align="center">
+  <a href="https://github.com/0xfunboy/Kestrel/actions/workflows/windows.yml"><img alt="Windows CI" src="https://github.com/0xfunboy/Kestrel/actions/workflows/windows.yml/badge.svg"></a>
+  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2373CC">
+  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-C96336">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-247C91">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-22866C"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#choose-how-kestrel-acts">Modes</a> ·
+  <a href="docs/providers.md">Providers</a> ·
+  <a href="docs/guida-it.md">Guida italiana</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+**Kestrel** is a Windows desktop assistant that works from a screenshot and the controls an app exposes to Windows. Ask where a button is, preview a sequence of steps, or let Kestrel operate a test window. You can type, hold a key to dictate, or start a two-way Gemini Live session.
+
+<p align="center">
+  <img src="docs/assets/hud-drive.png" width="660" alt="Kestrel floating toolbar with the four modes, microphone, text field, Live and Stop controls">
+</p>
+
+> [!IMPORTANT]
+> **0.2.0 is a Windows x64 preview.** The interface is currently in Italian. Start with **Dry-Run** and a disposable window. Drive Auto can send real input without a prompt. Press **Stop** or tap **Esc twice within 900 ms** to interrupt a task. Stopping cannot reverse an action.
+
+## Quick start
+
+### 1. Build on Windows
+
+Install Rust stable with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++**, the Windows SDK and Microsoft Edge WebView2. Open PowerShell in a normal user session.
+
+```powershell
+git clone https://github.com/0xfunboy/Kestrel.git
+cd Kestrel
+cargo build --locked --release -p kestrel-app
+.\target\release\kestrel.exe
+```
+
+The executable embeds the HTML, CSS and JavaScript interface. Models run separately. Node.js is only needed for browser-based UI tests. If you already have a portable build, extract it and run `kestrel.exe` without administrator privileges.
+
+### 2. Connect a vision model
+
+Kestrel starts with cloud access off. For a local setup, start Ollama with a vision model. The default profile expects `qwen2.5vl:7b` on port 11434. You can change the model ID to one installed on your server.
+
+1. Open **Impostazioni → Connessione**. Choose a provider and model, then select **Salva**.
+2. Select **Test connessione** to check the model catalog.
+3. Select **Prova visiva** to locate a red rectangle in a generated image. This checks the selected model without sending a desktop screenshot.
+
+See the [provider guide](docs/providers.md) for LM Studio, vLLM, OpenAI-compatible endpoints, Gemini, GemRouter and fallback behavior.
+
+### 3. Try a reproducible task
+
+Run the calibration target in a second terminal from the repository root.
+
+```powershell
+cargo run --locked -p kestrel-platform --example calibration
+```
+
+In **Schermo e privacy → App privata**, choose **Kestrel Calibration** and select **Imposta app**. Check that the toolbar shows `calibration.exe`. Leave the test window visible and try the same target in three modes.
+
+| Mode | Ask Kestrel | What to check |
+| --- | --- | --- |
+| **Guida** | “Point to the center of VERIFICA.” | The marker lands on the button. |
+| **Dry-Run** | “Preview one click on VERIFICA.” | The button stays unchanged. |
+| **Drive Auto** | “Click VERIFICA once. Stop when you see COMPLETATO.” | The window shows COMPLETATO and the coordinates it received. |
+
+## Choose how Kestrel acts
+
+| Mode | Desktop input | Approval behavior |
+| --- | --- | --- |
+| **Dry-Run** | None | Shows a preview on the current observation. |
+| **Guida** | None | Draws visual cues and explains the next step. |
+| **Background** | Windows UI Automation in the selected private app | Asks before each action. Setting a field can replace its entire value. |
+| **Drive Auto** | Mouse, keyboard and supported Windows controls | Routine steps can run automatically. Sensitive actions and required assessments with missing or elevated scores prompt for approval. |
+
+<p align="center">
+  <img src="docs/assets/overlay.png" width="800" alt="Cursor, listening, target and confirmation markers on light and dark backgrounds">
+</p>
+
+The planner takes a fresh observation after an action. Local rules can block a command or require approval. The default risk threshold is 60%, with an upper limit of 75% for automatic execution. The local estimator uses keywords and can miss risks. A confirmation expires after 60 seconds.
+
+<details>
+<summary><strong>See a one-time approval prompt</strong></summary>
+
+![Example confirmation with the proposed command, risk estimate and one-time approval](docs/assets/short-confirm.png)
+
+Check the app, target, text and effect before choosing **Approva una volta**. Select **Rifiuta** to stop. Changing the private app or saving settings resets the mode to Dry-Run.
+</details>
+
+## Voice and controls
+
+<table>
+  <tr>
+    <td width="55%"><img src="docs/assets/settings.png" alt="Connection panel with a local Ollama model and cloud access off"></td>
+    <td width="45%"><img src="docs/assets/settings-microphone.png" alt="Device picker and microphone meter with a simulated test device"></td>
+  </tr>
+</table>
+
+| Control | Behavior |
+| --- | --- |
+| **Ctrl + Space** or hold the microphone | Records up to 60 seconds. Release to transcribe. Configure a transcription provider first. |
+| **Modelli e voce → Prova microfono** | Measures the chosen device locally for three seconds. The device test does not send audio to a provider. |
+| **Live** | Shares microphone audio and updated images with Gemini Live. Select Live again or Stop to end the session. |
+| **Stop** or **Esc × 2** | Cancels the active task. Drive and Background require the global emergency shortcut monitor. |
+| **Tray → Esci da Kestrel** | Exits the process. Closing the toolbar hides it. |
+
+All screenshots above use synthetic test data.
+
+## Data flow and limits
+
+```mermaid
+flowchart LR
+    A[Text or voice] --> B[Session]
+    B --> C[Selected display or private app]
+    C --> D[Vision planner or Live]
+    D --> E{Proposed action}
+    E -->|Guide| F[Overlay]
+    E -->|Dry-Run| G[Preview]
+    E -->|Drive or Background| H[Local rules and risk check]
+    H -->|Blocked| I[Stop]
+    H -->|Allowed or approved| J[Windows target check]
+    J --> K[Input or UI Automation]
+    K --> C
+```
+
+- **Capture scope.** Private mode follows a process and its start time. If that process owns several windows, the captured window can change. Keep sensitive content closed.
+- **Network.** Dry-Run and Guide can still send images, labels and task text to a remote provider. Check every model role and fallback. An empty host list permits all otherwise eligible hosts when cloud access is on.
+- **Credentials.** Windows DPAPI protects saved keys for the current Windows user. App notes and preferences remain readable. The activity panel retains up to 200 events in process memory.
+- **Visual accuracy.** Dense desktops, small icons, overlapping windows and wide displays can produce incorrect targets. Prefer a single app and verify with Guide. The default image long edge is 1024 pixels. The planner setting can be raised to 2048. Live video is capped at 1024.
+- **Platform.** Windows x64 is the supported development target. The Linux and macOS backends are incomplete. Local builds are unsigned.
+
+Read the [security policy](SECURITY.md) before enabling real actions or reporting a security issue.
+
+## Project map
+
+| Path | Responsibility |
+| --- | --- |
+| `crates/kestrel-app` | Tauri windows, tray, IPC permissions and session lifecycle |
+| `crates/kestrel-brain` | Planning, provider adapters, transcription, Live tools and risk assessment |
+| `crates/kestrel-platform` | Screen capture, UI Automation, input, audio and global shortcuts |
+| `crates/kestrel-protocol` | Commands, coordinates and shared types |
+| `crates/kestrel-safety` | Action rules, network checks, redaction and local file protection |
+| `ui` | WebView2 toolbar, settings and transparent overlay |
+| `tests/ui-synthetic` | Browser tests with simulated IPC and devices |
+
+## Build and verification
+
+Run these checks from the repository root. The default test suite skips tests requiring real input, hardware or remote providers.
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
+.\target\release\kestrel.exe --self-test
+```
+
+For the UI suite, use Node.js 20 or newer with Chrome or Edge.
+
+```powershell
+cd tests\ui-synthetic
+npm ci --ignore-scripts
+$env:KESTREL_TEST_BROWSER = 'msedge'
+npm test
+cd ..\..
+```
+
+**Packaging** requires PowerShell 7 and an interactive Windows session. Run `.\scripts\Release-Windows.ps1` to build the portable ZIP, verify its contents and write SHA-256 checksums in `dist`. Use `-Stage` for a separate staging directory while a portable copy is running.
+
+**Optional remote checks** use `.\scripts\Test-GemRouter.ps1`. The script requires a configured Freefall GemRouter profile and an Italian Windows voice. It uses synthetic images, simulated actions and synthesized audio. Running it consumes provider quota.
+
+## License and origin
+
+Kestrel is a Windows-focused Rust port of [Freefall](https://github.com/walidboulanouar/freefall). It retains the upstream copyright notice and is distributed under the [MIT license](LICENSE). The release script includes dependency notices in the portable package.

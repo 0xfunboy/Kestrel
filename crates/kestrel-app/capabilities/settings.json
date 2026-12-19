@@ -1,0 +1,11 @@
+{
+  "identifier": "settings",
+  "description": "Only the settings window can change credentials.",
+  "windows": [
+    "settings"
+  ],
+  "permissions": [
+    "configure",
+    "controls"
+  ]
+}

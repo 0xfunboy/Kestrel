@@ -1,0 +1,13 @@
+{
+  "identifier": "hud",
+  "description": "Only the user-facing bar may start work and approve actions.",
+  "windows": [
+    "hud"
+  ],
+  "permissions": [
+    "operate",
+    "controls",
+    "core:window:allow-start-dragging",
+    "core:window:allow-hide"
+  ]
+}

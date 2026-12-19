@@ -1,0 +1,19 @@
+[[permission]]
+identifier = "read-status"
+description = "Read a snapshot without API credentials."
+commands.allow = ["get_status"]
+
+[[permission]]
+identifier = "operate"
+description = "Control a session and respond to native confirmation requests."
+commands.allow = ["submit_text", "start_ptt", "stop_ptt", "toggle_live", "respond_confirm", "resize_hud", "open_settings"]
+
+[[permission]]
+identifier = "controls"
+description = "Switch modes, stop activity or clear marks."
+commands.allow = ["set_mode", "stop_all", "clear_overlay"]
+
+[[permission]]
+identifier = "configure"
+description = "Manage local preferences, provider configuration and private targets."
+commands.allow = ["save_settings", "test_connection", "test_vision", "test_microphone", "list_microphones", "test_speaker", "import_gemrouter", "list_windows", "list_displays", "set_private_target"]

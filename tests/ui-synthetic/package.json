@@ -1,0 +1,10 @@
+{
+  "name": "kestrel-ui-tests",
+  "private": true,
+  "scripts": {
+    "test": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.0"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Listen for native events and initialize the local UI.",
+  "windows": [
+    "overlay",
+    "hud",
+    "settings"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "read-status"
+  ]
+}

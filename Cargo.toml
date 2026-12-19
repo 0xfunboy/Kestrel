@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kestrel-protocol",
+    "crates/kestrel-safety",
+    "crates/kestrel-platform",
+    "crates/kestrel-brain",
+    "crates/kestrel-app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+kestrel-protocol = { path = "crates/kestrel-protocol" }
+kestrel-safety = { path = "crates/kestrel-safety" }
+kestrel-platform = { path = "crates/kestrel-platform" }
+kestrel-brain = { path = "crates/kestrel-brain" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "process"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+url = "2.5"
+base64 = "0.22"
+regex = "1.11"
+fancy-regex = "0.14"
+uuid = { version = "1.16", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+dirs = "6.0"
+cpal = "0.15"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-build = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3

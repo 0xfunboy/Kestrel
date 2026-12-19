@@ -1,0 +1,10 @@
+[package]
+name = "kestrel-protocol"
+description = "Kestrel desktop agent commands, action parser, modes, overlay primitives, and coordinate mapping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

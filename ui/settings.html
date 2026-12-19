@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestrel · Impostazioni</title>
+  <link rel="icon" href="./logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="settings.css">
+  <script type="module" src="settings.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <img src="logo.svg" width="40" height="40" alt="">
+      <div><h1>Kestrel</h1><p>Impostazioni</p></div>
+    </div>
+    <nav aria-label="Impostazioni">
+      <button data-panel="connection" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a10.5 10.5 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r=".7" fill="currentColor"/></svg>
+        Connessione
+      </button>
+      <button data-panel="models">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4"/></svg>
+        Modelli e voce
+      </button>
+      <button data-panel="privacy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M7 21h5m-2-4v4"/><path d="m18 10 4 1.6v3.7q0 3.6-4 5.7-4-2.1-4-5.7v-3.7z"/></svg>
+        Schermo e privacy
+      </button>
+      <button data-panel="activity">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.4-6.1L3 8M3 3v5h5m4-1v5l3 2"/></svg>
+        Attività
+      </button>
+    </nav>
+    <div class="profile">
+      <svg class="ribbon" viewBox="0 0 260 195" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="wave" gradientUnits="userSpaceOnUse" x1="20" y1="180" x2="235" y2="10">
+            <stop stop-color="#285de1" stop-opacity="0"/>
+            <stop offset=".47" stop-color="#327ff9" stop-opacity=".85"/>
+            <stop offset=".72" stop-color="#8ff5ff"/>
+            <stop offset="1" stop-color="#185ee3" stop-opacity=".12"/>
+          </linearGradient>
+          <linearGradient id="fold" x1="0" x2=".95" y1="1" y2=".38">
+            <stop stop-color="#9d87ff" stop-opacity="0"/>
+            <stop offset=".4" stop-color="#647bff"/>
+            <stop offset=".8" stop-color="#409cff" stop-opacity=".28"/>
+            <stop offset="1" stop-color="#45c5ff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#fold)" opacity=".74" d="M-12 103Q45 141 105 82C192 -4 167 141 284 63V113C164 156 185 70 115 102Q40 154-12 177Z"/>
+        <path fill="url(#wave)" opacity=".82" d="M-12 124C93 175 132 10 176 59S204 124 272 36L274 85C192 140 194 82 158 78S41 183-12 174Z"/>
+        <path fill="url(#wave)" opacity=".65" d="M-12 139C121 98 105 19 180 72Q219 102 272 64Q227 112 177 89C117 62 108 129-12 169Z"/>
+        <path fill="url(#fold)" d="M-12 134C97 188 141 47 194 112Q212 135 270 88L270 122Q211 166 171 142T79 159L-12 188Z"/>
+        <path fill="none" stroke="url(#wave)" stroke-width="1.5" d="M-12 124C93 175 132 10 176 59S204 124 272 36M-12 134C97 188 141 47 194 112Q212 135 270 88"/>
+      </svg>
+      <div class="saved-model">
+        <span class="caption">Modello in uso</span>
+        <strong id="currentModel"></strong>
+        <span id="cloudBadge"></span>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <fieldset id="controls" disabled>
+      <section id="connection" aria-labelledby="connectionTitle">
+        <header class="row">
+          <h2 id="connectionTitle">Connessione</h2>
+          <button id="importGrBtn" class="quiet">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+            Importa GemRouter
+          </button>
+        </header>
+        <article class="primary-model">
+          <div class="row">
+            <h3>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+              Modello principale
+            </h3>
+            <button id="testBtn" title="Leggi il catalogo senza inviare schermate" disabled>Test connessione</button>
+          </div>
+          <p id="advancedHint" class="hint" hidden>Stai usando il modello avanzato. I test verificheranno quel modello.</p>
+          <div class="pair">
+            <label>Servizio
+              <select id="provider" aria-describedby="providerHint">
+                <option value="ollama">Ollama</option>
+                <option value="lmstudio">LM Studio</option>
+                <option value="vllm">vLLM</option>
+                <option value="openai-compatible">Compatibile con OpenAI</option>
+                <option value="gemini">Gemini / GemRouter</option>
+                <option value="google">Google Gemini</option>
+                <option value="gemini-computer-use">Gemini Computer Use</option>
+                <option value="openai">OpenAI</option>
+                <option value="openrouter">OpenRouter</option>
+              </select>
+            </label>
+            <label>ID del modello visivo
+              <input id="plannerModel" type="text" placeholder="qwen2.5vl:7b" required>
+            </label>
+          </div>
+          <p class="hint" id="providerHint"></p>
+          <div id="catalog" class="row" hidden>
+            <label for="modelList"><span id="catalogLabel">Modelli disponibili</span>
+              <select id="modelList"></select>
+            </label>
+            <button id="useModel">Usa modello</button>
+          </div>
+          <div class="row separated">
+            <div class="description">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 4"/></svg>
+              <div><h4>Verifica il riconoscimento visivo</h4>
+                <p class="hint" id="visionHint">Invia un’immagine di esempio al modello, senza acquisire lo schermo. La prova può consumare quota.</p></div>
+            </div>
+            <button id="testVision" aria-describedby="visionHint">Prova visiva</button>
+          </div>
+        </article>
+
+        <article>
+          <div class="row">
+            <h3>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a4.5 4.5 0 1 1 0-9 6.5 6.5 0 0 1 12.8 1.1A4 4 0 0 1 18 19Z"/></svg>
+              <label for="allowCloud">Consenti servizi cloud</label>
+            </h3>
+            <label class="switch">
+              <span id="cloudState" aria-hidden="true"></span>
+              <input id="allowCloud" type="checkbox" role="switch" aria-describedby="cloudHint">
+            </label>
+          </div>
+          <p class="hint" id="cloudHint">Anche in Dry-Run i servizi cloud possono ricevere testo, schermate e audio. Disattiva questa opzione per usare solo modelli sul PC.</p>
+          <label id="hostsRow" hidden>Host HTTPS consentiti
+            <input id="allowedHosts" type="text" placeholder="generativelanguage.googleapis.com">
+            <span class="hint">Separa i nomi con una virgola. Lascia vuoto per consentire qualsiasi host HTTPS.</span>
+          </label>
+        </article>
+
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 13a6 6 0 1 0-3-3l-9 9v3h4v-3h3v-2h2z"/><circle cx="17.5" cy="6.5" r="1"/></svg>
+            Indirizzi e chiavi API
+          </h3>
+          <div class="pair credentials">
+            <div class="stack">
+              <label>URL base Gemini / GemRouter<input id="geminiBase" type="url" required></label>
+              <label>Chiave API Gemini<input id="geminiKey" type="password" autocomplete="off"></label>
+              <label class="check" hidden><input id="forgetGemini" type="checkbox">Elimina chiave salvata</label>
+              <span class="hint" id="keyBadge"></span>
+            </div>
+            <div class="stack">
+              <label>URL base compatibile con OpenAI<input id="openaiBase" type="url" required></label>
+              <label>Chiave API compatibile con OpenAI
+                <input id="openaiKey" type="password" autocomplete="off">
+              </label>
+              <label class="check" hidden><input id="forgetOpenai" type="checkbox">Elimina chiave salvata</label>
+              <span class="hint" id="openaiDestination"></span>
+            </div>
+          </div>
+          <p class="hint separated">Windows protegge le chiavi per il tuo account. Se cambi indirizzo, reinserisci la chiave o eliminala.</p>
+        </article>
+      </section>
+
+      <section id="models" aria-labelledby="modelsTitle" hidden>
+        <header><h2 id="modelsTitle">Modelli e voce</h2></header>
+        <article class="devices">
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></svg>
+            Dispositivi audio
+          </h3>
+          <div class="row">
+            <label>Microfono
+              <select id="microphoneDevice"><option value="">Predefinito di Windows</option></select>
+            </label>
+            <button id="refreshMicrophones" title="Aggiorna elenco microfoni">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 0-16-5L3 9m0-6v6h6M3 13a9 9 0 0 0 16 5l2-3m0 6v-6h-6"/></svg>
+              Aggiorna
+            </button>
+          </div>
+          <p class="hint" id="microphoneHint" hidden>Salva la scelta per usarla con la dettatura e Live.</p>
+          <p class="hint" id="deviceHint">Prova il microfono per 3 secondi o ascolta un breve suono. L’audio resta sul PC e non viene salvato.</p>
+          <div class="device-tests">
+            <button id="testMicrophone" aria-describedby="deviceHint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m5-9v14m5-16v18m5-14v10m5-7v4"/></svg>
+              Prova microfono
+            </button>
+            <button id="testSpeaker" aria-describedby="deviceHint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>
+              Prova altoparlanti
+            </button>
+          </div>
+          <div id="audioFeedback" hidden>
+            <span id="audioStatus" role="status"></span>
+            <meter id="micPeak" min="0" max="1" value="0" aria-label="Livello massimo del microfono" hidden></meter>
+          </div>
+        </article>
+        <p class="hint explainer">Scrivi i modelli nel formato <code>servizio:modello</code>. Puoi indicare fino a 8 alternative separate da virgole. Ogni alternativa può ricevere gli stessi dati.</p>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v11l9 5 9-5V6zM3 6l9 5 9-5m-9 5v11"/></svg>
+            Pianificazione
+          </h3>
+          <label>Alternative al modello principale<input id="plannerFallbacks" type="text" placeholder="ollama:qwen2.5vl:7b"></label>
+          <label class="check separated"><input type="checkbox" id="useAdv" role="switch">Usa il modello avanzato al posto del principale</label>
+          <div class="pair">
+            <label>Modello avanzato<input id="advModel" type="text" required></label>
+            <label>Alternative<input id="advFallbacks" type="text"></label>
+          </div>
+        </article>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13a8 8 0 0 1-8 7H4l1-4a8 8 0 0 1 7-12 9 9 0 0 1 9 9ZM9 11v2m3-5v8m3-6v4"/></svg>
+            Trascrizione e Gemini Live
+          </h3>
+          <p class="hint">Con Ctrl+Spazio, la registrazione viene inviata al modello al rilascio dei tasti. Scrivi <code>off</code> per disattivare la trascrizione. Live trasmette microfono e schermo per tutta la sessione.</p>
+          <div class="pair">
+            <label>Modello di trascrizione<input id="sttModel" type="text" placeholder="off o gemini:modello" required></label>
+            <label>Alternative<input id="sttFallbacks" type="text"></label>
+            <label>Lingua della voce<input id="sttLang" type="text" placeholder="it"></label>
+            <label class="check"><input id="speakReplies" type="checkbox" role="switch">Riproduci le risposte vocali Live</label>
+            <label>Modello Live<input id="liveModel" type="text" required></label>
+            <label>Alternative<input id="liveFallbacks" type="text"></label>
+            <label>Ricerca di elementi sullo schermo<input id="grounderModel" type="text" required></label>
+            <label>Alternative<input id="grounderFallbacks" type="text"></label>
+          </div>
+        </article>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z"/><path d="m8 12 3 3 5-6"/></svg>
+            Valutazione del rischio
+          </h3>
+          <p class="hint">Drive agisce in automatico. Chiede conferma per azioni sensibili, stima mancante o rischio dalla soglia in su, sempre dal 75%. <code>local</code> usa solo parole chiave. Background richiede sempre conferma.</p>
+          <div class="pair">
+            <label>Modello di valutazione<input id="deciderModel" type="text" required></label>
+            <label>Alternative<input id="deciderFallbacks" type="text"></label>
+            <label>Soglia di rischio (0,1 – 1)<input id="riskThreshold" type="number" step="any" min="0.1" max="1" required></label>
+            <label class="check"><input id="riskFastPath" type="checkbox" role="switch">Salta la stima nei campi di testo ordinari</label>
+          </div>
+        </article>
+      </section>
+
+      <section id="privacy" aria-labelledby="privacyTitle" hidden>
+        <header><h2 id="privacyTitle">Schermo e privacy</h2></header>
+        <article>
+          <div class="row">
+            <h3>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6 6.5h.2M9 6.5h.2"/></svg>
+              App privata
+            </h3>
+            <button id="refreshWinsBtn" class="quiet">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 9 0 0 0-16-5L3 9m0-6v6h6M3 13a9 9 0 0 0 16 5l2-3m0 6v-6h-6"/></svg>
+              Aggiorna elenco
+            </button>
+          </div>
+          <p class="hint">Kestrel acquisisce la finestra visibile in primo piano dell’app scelta. Se apri più finestre della stessa app, il contenuto può cambiare. La scelta vale per la sessione ed è obbligatoria in Background.</p>
+          <div class="row">
+            <select id="windowSelect" aria-label="Scegli un’app"></select>
+            <button id="setTargetBtn" disabled>Imposta app</button>
+          </div>
+          <div class="row separated">
+            <div class="scope"><span>Area di cattura</span><strong id="privateStatus" role="status"></strong></div>
+            <button id="clearTargetBtn" class="quiet" hidden>Rimuovi limite</button>
+          </div>
+        </article>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
+            Acquisizione e controlli
+          </h3>
+          <div class="pair">
+            <label>Schermo<select id="displayId"></select></label>
+            <label>Lato massimo (512 – 2048 px)<input id="maxEdge" type="number" min="512" max="2048" required></label>
+            <label>Qualità JPEG (1 – 100)<input id="jpegQuality" type="number" min="1" max="100" required></label>
+            <label>Passi per richiesta (1 – 30)<input id="maxTurns" type="number" min="1" max="30" required></label>
+          </div>
+          <label class="check separated"><input id="avatarFollow" type="checkbox" role="switch">L’avatar segue il puntatore</label>
+          <label class="check"><input id="clearClip" type="checkbox" role="switch">Svuota gli appunti dopo Drive o Background</label>
+        </article>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="15" height="17" rx="2"/><path d="M9 2v4m7-4v4M9 11h7m-7 5h4"/></svg>
+            Istruzioni per app
+          </h3>
+          <p class="hint">Il modello riceve queste istruzioni solo quando scegli l’app come privata. Evita dati riservati.</p>
+          <div class="row">
+            <label>Nome eseguibile<input id="noteApp" type="text" placeholder="notepad.exe"></label>
+            <label>Istruzione<input id="noteText" type="text" placeholder="Scrivi in italiano"></label>
+            <button id="addNoteBtn">Aggiungi</button>
+          </div>
+          <div id="notesList"></div>
+        </article>
+      </section>
+
+      <section id="activity" aria-labelledby="activityTitle" hidden>
+        <header><h2 id="activityTitle">Attività</h2></header>
+        <article>
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 5 18 3-9h4"/></svg>
+            Eventi recenti
+          </h3>
+          <p id="monitorStatus" class="hint"></p>
+          <div id="logBox" role="log" tabindex="0" aria-label="Eventi recenti"></div>
+        </article>
+      </section>
+    </fieldset>
+  </main>
+
+  <footer>
+    <div class="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path id="statusGlyph" d="M12 11v5M12 7v.4"/></svg>
+      <span id="testResult" role="status" tabindex="0">Caricamento…</span>
+    </div>
+    <button id="discard" class="quiet" hidden>Annulla modifiche</button>
+    <button id="saveBtn" class="primary" disabled>Salva</button>
+  </footer>
+
+  <dialog id="importDialog" aria-labelledby="importTitle">
+    <h3 id="importTitle">Importare il profilo GemRouter?</h3>
+    <p>Il profilo in <code>%USERPROFILE%\.config\freefall-gemrouter</code> sostituirà le impostazioni e la chiave Gemini. Kestrel eliminerà la chiave OpenAI salvata e scarterà le modifiche in corso.</p>
+    <p>Il profilo abilita il cloud. Durante l’uso, schermate, testo e audio potranno essere inviati al servizio indicato nel profilo.</p>
+    <div class="row">
+      <button id="cancelImport" autofocus>Annulla</button>
+      <button id="confirmImport" class="primary">Importa e abilita cloud</button>
+    </div>
+  </dialog>
+</body>
+</html>
