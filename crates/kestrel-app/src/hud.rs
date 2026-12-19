@@ -129,6 +129,7 @@ pub(super) fn run(
                 desktop::listen(&state, tray);
             }
             let mut bar = Bar::new(state, events, check);
+            bar.access.install(&cc.egui_ctx);
             bar.visible = true;
             Ok(Box::new(bar))
         }),
@@ -148,6 +149,7 @@ struct Bar {
     state: Shared,
     events: mpsc::Receiver<UiEvent>,
     settings: Settings,
+    access: accessibility::SettingsAccess,
     open: bool,
     settings_hwnd: isize,
     input: String,
@@ -173,6 +175,7 @@ impl Bar {
             state,
             events,
             settings,
+            access: Default::default(),
             open: status.setup_required,
             settings_hwnd: 0,
             input: String::new(),
@@ -207,6 +210,7 @@ impl Bar {
     fn hide_settings(&mut self) {
         if self.open {
             self.settings.hide();
+            self.access.detach();
             self.open = false;
             self.settings_hwnd = 0;
             desktop::topmost(&self.state, true);
@@ -348,33 +352,37 @@ impl Bar {
             .with_title(title)
             .with_inner_size([940., 720.])
             .with_min_inner_size([760., 560.])
+            .with_visible(self.settings_hwnd != 0)
             .with_drag_and_drop(false)
             .with_active(!self.state.self_test);
         let mut close = false;
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("settings"),
-            viewport,
-            |ctx, _| {
-                if self.settings_hwnd == 0 {
-                    match desktop::protect_settings(self.state.hud.load(Ordering::Acquire)) {
-                        Ok(hwnd) => self.settings_hwnd = hwnd,
-                        Err(message) => {
-                            if self.state.self_test {
-                                eprintln!("secondary viewport: {message}");
-                            }
-                            self.notify(message, true);
-                            close = true;
-                            return;
+        ctx.show_viewport_immediate(accessibility::viewport(), viewport, |ctx, _| {
+            if self.settings_hwnd == 0 {
+                match desktop::protect_settings(self.state.hud.load(Ordering::Acquire)).and_then(
+                    |hwnd| {
+                        self.access.attach(ctx, hwnd)?;
+                        ctx.send_viewport_cmd(Cmd::Visible(true));
+                        Ok(hwnd)
+                    },
+                ) {
+                    Ok(hwnd) => self.settings_hwnd = hwnd,
+                    Err(message) => {
+                        if self.state.self_test {
+                            eprintln!("secondary viewport: {message}");
                         }
+                        self.notify(message, true);
+                        close = true;
+                        return;
                     }
                 }
-                if ctx.input(|i| i.viewport().close_requested()) {
-                    close = true;
-                    return;
-                }
-                self.settings.show(ctx, &self.state);
-            },
-        );
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                close = true;
+                return;
+            }
+            self.settings.show(ctx, &self.state);
+        });
+        self.access.flush();
         if close {
             self.hide_settings();
         }

@@ -1839,6 +1839,7 @@ dependencies = [
 name = "kestrel-app"
 version = "0.2.1"
 dependencies = [
+ "accesskit_windows",
  "eframe",
  "egui",
  "futures-util",
