@@ -30,7 +30,7 @@ function Test-KestrelDesktop {
             throw 'Kestrel --self-test timed out.'
         }
         if ($process.ExitCode -ne 0) { throw "Kestrel --self-test ($($process.ExitCode))" }
-        Write-Host "WebView2 OK ($Executable)"
+        Write-Host "egui and Win32 overlay OK ($Executable)"
     } finally {
         $process.Dispose()
     }
@@ -42,6 +42,15 @@ function Write-KestrelNotices {
         '--filter-platform', 'x86_64-pc-windows-msvc')
     $metadata = $json | ConvertFrom-Json -AsHashtable
     $packages = $metadata.packages | Where-Object { $_.source } | Sort-Object name, version
+    # These published crates omit the workspace-level Apache text. Preserve
+    # package-specific notices and reference one shared copy of the license.
+    $apache = @(
+        'accesskit', 'accesskit_consumer', 'accesskit_windows', 'accesskit_winit',
+        'ecolor', 'eframe', 'egui', 'egui-winit', 'egui_glow', 'emath', 'epaint',
+        'epaint_default_fonts', 'gl_generator', 'khronos_api', 'profiling'
+    )
+    $shared = [ordered]@{}
+    $licenseDir = Join-Path $PSScriptRoot 'licenses'
     $out = [System.IO.StreamWriter]::new($Destination, $false, [Text.UTF8Encoding]::new($false))
     try {
         $out.WriteLine("Kestrel - Windows x64 - Cargo dependencies including build tools")
@@ -52,20 +61,74 @@ function Write-KestrelNotices {
             $folder = Split-Path -Parent $package.manifest_path
             $files = @(Get-ChildItem -LiteralPath $folder -File |
                 Where-Object Name -Match '^(license|licence|copying|notice)' | Sort-Object Name)
-            if (!$files.Count) {
-                $stem = if ($name -like 'webview2-com-*') { 'webview2-com' } else { $name }
-                $files = @(Get-Item -LiteralPath (Join-Path $PSScriptRoot "licenses/$stem.txt"))
-            }
             $out.WriteLine()
             $out.WriteLine(('=' * 72))
             $out.WriteLine("$name $version  $($package.license)")
             $out.WriteLine("https://crates.io/api/v1/crates/$name/$version/download")
             if ($package.repository) { $out.WriteLine($package.repository) }
+            if (!($files.Name -match '^(license|licence|copying)')) {
+                if ($name -in $apache -and $package.license -in @(
+                    'Apache-2.0', 'MIT OR Apache-2.0',
+                    '(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0'
+                )) {
+                    $shared['Apache-2.0.txt'] = $true
+                    $out.WriteLine('Crate code under Apache-2.0. See Apache-2.0.txt below.')
+                } else {
+                    $files += Get-Item -LiteralPath (Join-Path $licenseDir "$name.txt") -ErrorAction Stop
+                }
+            }
+            if ($name -in @('accesskit', 'accesskit_consumer', 'accesskit_windows')) {
+                $out.WriteLine('Chromium-derived code. Copyright 2018 and 2021 The Chromium Authors. All rights reserved.')
+                $out.WriteLine('See AccessKit-Chromium.txt below.')
+                $shared['AccessKit-Chromium.txt'] = $true
+            }
+            if ($name -eq 'accesskit') {
+                $out.WriteLine('Geometry derived from kurbo. Copyright 2018 The kurbo Authors.')
+            }
+            if ($name -in @('gl_generator', 'khronos_api')) {
+                $out.WriteLine('Copyright 2015 Brendan Zabarauskas and the gl-rs developers')
+            }
+            if ($name -eq 'gl_generator') {
+                $out.WriteLine('Copyright 2015-2016 Brendan Zabarauskas and the gl-rs developers')
+            }
+            if ($name -eq 'khronos_api') {
+                $out.WriteLine('API registries. Copyright (c) 2013-2018 The Khronos Group Inc.')
+                $out.WriteLine('ANGLE extension registries. See ANGLE.txt below.')
+                $shared['ANGLE.txt'] = $true
+            }
             foreach ($file in $files) {
                 $out.WriteLine()
                 $out.WriteLine($file.Name)
                 $out.WriteLine([IO.File]::ReadAllText($file.FullName))
             }
+            if ($name -eq 'epaint_default_fonts') {
+                # UFL.txt and OFL.txt omit the copyright lines found in the
+                # corresponding TrueType name tables (copyright name ID 0).
+                $fontDir = Join-Path $folder 'fonts'
+                $fonts = [ordered]@{
+                    'Ubuntu-Light.ttf' = @('UFL.txt', 'Copyright 2011 Canonical Ltd.  Licensed under the Ubuntu Font Licence 1.0')
+                    'NotoEmoji-Regular.ttf' = @('OFL.txt', 'Copyright 2013 Google Inc. All Rights Reserved.')
+                    'Hack-Regular.ttf' = @('Hack-Regular.txt', '')
+                    'emoji-icon-font.ttf' = @('emoji-icon-font-mit-license.txt', '')
+                }
+                $bundled = @(Get-ChildItem -LiteralPath $fontDir -File -Filter '*.ttf' | Select-Object -ExpandProperty Name)
+                if (Compare-Object @($fonts.Keys) $bundled) {
+                    throw "Review the bundled fonts and notices for $name $version."
+                }
+                foreach ($entry in $fonts.GetEnumerator()) {
+                    $textFile, $copyright = $entry.Value
+                    $out.WriteLine()
+                    $out.WriteLine("Embedded font $($entry.Key) ($textFile)")
+                    if ($copyright) { $out.WriteLine($copyright) }
+                    $out.WriteLine([IO.File]::ReadAllText((Join-Path $fontDir $textFile)))
+                }
+            }
+        }
+        foreach ($file in $shared.Keys) {
+            $out.WriteLine()
+            $out.WriteLine(('=' * 72))
+            $out.WriteLine($file)
+            $out.WriteLine([IO.File]::ReadAllText((Join-Path $licenseDir $file)))
         }
         Write-Host "Listed $($packages.Count) dependencies in THIRD-PARTY-NOTICES.txt"
     } finally {
@@ -141,7 +204,7 @@ try {
     # guide and synthetic UI samples, never a developer's local notes.
     $files = [ordered]@{'kestrel.exe' = $portable; 'THIRD-PARTY-NOTICES.txt' = $notices}
     foreach ($name in @('LICENSE', 'README.md', 'SECURITY.md', 'docs/guida-it.md', 'docs/providers.md',
-        'docs/assets/banner.svg', 'docs/assets/hud-drive.png', 'docs/assets/short-confirm.png',
+        'docs/assets/banner.svg', 'docs/assets/download.svg', 'docs/assets/hud-drive.png', 'docs/assets/short-confirm.png',
         'docs/assets/settings.png', 'docs/assets/settings-microphone.png', 'docs/assets/overlay.png')) {
         $files[$name] = Join-Path $root $name
     }

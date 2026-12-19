@@ -1,6 +1,21 @@
 # Additional Windows license sources
 
-The following packages in `Cargo.lock` omit the license text from their published crate directories. For each version, the `Cargo.toml.orig` file distributed by crates.io was compared with the manifest at the revision listed in `.cargo_vcs_info.json`. The first column links to those revisions.
+The release script reads the locked Windows dependency graph and copies the license and notice files shipped in each crate. It uses local copies for missing texts so notice generation can run offline.
+
+## Native Windows dependencies
+
+| File | Source and use |
+| --- | --- |
+| `Apache-2.0.txt` | [egui workspace license](https://github.com/emilk/egui/blob/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-APACHE). Shared by the AccessKit and egui crates, `gl_generator`, `khronos_api` and `profiling` when the published package omits this text. The script selects Apache-2.0 where the crate permits a choice. |
+| `clipboard-win.txt` | [Boost Software License 1.0 from clipboard-win 5.5.0](https://github.com/DoumanAsh/clipboard-win/blob/a71229f8eab05000491982a0e6b4b3e66b3e0c6c/LICENSE) |
+| `AccessKit-Chromium.txt` | Chromium-derived accessibility code in [accesskit 0.21.1](https://github.com/AccessKit/accesskit/blob/0b6901a8c8e6fb1cb5a2dc7c19dc7bee1cc5ad09/LICENSE.chromium), [accesskit_consumer 0.31.0 and accesskit_windows 0.29.2](https://github.com/AccessKit/accesskit/blob/5801c4a49ff9b2c9ec3f77b3c31272d0da4c5cd3/LICENSE.chromium). Both revisions contain the same text. |
+| `ANGLE.txt` | [ANGLE project license](https://github.com/google/angle/blob/main/LICENSE) for the ANGLE extension XML files included in `khronos_api` 3.1.0. |
+
+The [epaint_default_fonts 0.33.3 package](https://crates.io/api/v1/crates/epaint_default_fonts/0.33.3/download) ships its font notices in the `fonts` subdirectory. The script includes `UFL.txt` for Ubuntu Light, `OFL.txt` for Noto Emoji, `Hack-Regular.txt` for Hack and `emoji-icon-font-mit-license.txt` for Emoji Icon Font. It includes the copyright lines from TrueType name ID 0 for Ubuntu Light and Noto Emoji. Recheck those lines when updating the fonts.
+
+## Existing license copies
+
+The following table also records sources used by earlier WebView2 builds. Only dependencies in the current Windows graph appear in the generated notices.
 
 | Crate and version | Local file | Original license text |
 | --- | --- | --- |

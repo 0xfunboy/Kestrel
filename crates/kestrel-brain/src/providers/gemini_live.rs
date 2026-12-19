@@ -11,7 +11,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use kestrel_platform::{AudioController, PlatformEngine};
 use kestrel_protocol::{
-    AvatarState, Command, Mode, OverlayMark, Platform, ProcessIdentity, parser::parse_line,
+    AvatarState, Command, Mode, OverlayMark, Platform, ProcessIdentity, UiElement,
+    parser::parse_line,
 };
 use kestrel_safety::egress::check_egress_url;
 use kestrel_safety::gate::SafetyGate;
@@ -27,7 +28,7 @@ use tokio_tungstenite::{
 };
 
 use super::routing::{self, Route};
-use crate::actions::{browser_request, check_running, close_browser};
+use crate::actions::{browser_request, center, check_running, close_browser, unique_named_target};
 use crate::config::{KestrelConfig, KestrelSecrets, gemini_model, split_spec, validate_base};
 use crate::planner::{BrainEvent, ConfirmResponder, Confirmation, execute_action, observe};
 
@@ -711,7 +712,25 @@ impl Session<'_> {
                 .as_str()
                 .filter(|s| !s.trim().is_empty() && s.len() <= 512)
                 .ok_or(tr!("Invalid Live target", "Bersaglio Live non valido"))?;
-            let (x, y, _) = super::ground_target(self.cfg, self.secrets, target, &frame).await?;
+            let control = named_control(target, &elements)?.filter(|el| {
+                name == "point_guide" || unique_named_target(user_turn, el, &elements)
+            });
+            let (x, y) = if let Some(el) = control {
+                center(el, frame.region)
+            } else {
+                let (x, y, _) = timeout(
+                    Duration::from_secs(15),
+                    super::ground_target(self.cfg, self.secrets, target, &frame),
+                )
+                .await
+                .map_err(|_| {
+                    tr!(
+                        "Live could not locate the target in time",
+                        "Live non ha individuato il bersaglio in tempo"
+                    )
+                })??;
+                (x, y)
+            };
             check_running(self.kill)?;
             if name == "point_guide" {
                 let label = args["label"]
@@ -721,7 +740,14 @@ impl Session<'_> {
                 self.emit(BrainEvent::Mark(OverlayMark::Point { x, y, label }));
                 return Ok("pointed".into());
             }
-            command(&format!("click {x} {y}"))?
+            if let Some(el) = control
+                && el.role == "desktop-icon"
+                && explicitly_open_icon(user_turn, &el.name)
+            {
+                command(&format!("press #{}", el.id))?
+            } else {
+                command(&format!("click {x} {y}"))?
+            }
         } else {
             direct_action(name, args)?
         };
@@ -749,6 +775,49 @@ impl Session<'_> {
             Ok("Action executed. Verify its effect on the next screenshot.".into())
         }
     }
+}
+
+fn named_control<'a>(
+    target: &str,
+    elements: &'a [UiElement],
+) -> Result<Option<&'a UiElement>, String> {
+    let target = target.trim().to_lowercase();
+    if target.is_empty() || target.chars().any(char::is_control) {
+        return Err(tr!("Invalid Live target", "Bersaglio Live non valido").into());
+    }
+    let mut matches = elements
+        .iter()
+        .filter(|el| el.name.trim().to_lowercase() == target);
+    let found = matches.next();
+    if matches.next().is_some() {
+        return Err(tr!(
+            "Several controls have this name. Specify which one.",
+            "Più controlli hanno questo nome. Specifica quale usare."
+        )
+        .into());
+    }
+    Ok(found)
+}
+
+fn explicitly_open_icon(request: &str, name: &str) -> bool {
+    let request = request
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_lowercase();
+    [
+        "open ",
+        "apri ",
+        "double click ",
+        "double-click ",
+        "doppio clic su ",
+    ]
+    .into_iter()
+    .any(|verb| {
+        request
+            .strip_prefix(verb)
+            .is_some_and(|target| target == name.trim().to_lowercase())
+    })
 }
 
 fn command(line: &str) -> Result<Command, String> {
@@ -815,6 +884,72 @@ fn direct_action(name: &str, args: &Value) -> Result<Command, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemrouter_realtime_alias_keeps_native_setup_and_tools() {
+        let cfg = KestrelConfig {
+            live_model: "gemini-live:gpt-realtime-2.1".into(),
+            ..Default::default()
+        };
+        cfg.validate().unwrap();
+        let data = setup("gpt-realtime-2.1", Mode::Drive, Language::English);
+        assert_eq!(data["setup"]["model"], "models/gpt-realtime-2.1");
+        assert!(data["setup"]["inputAudioTranscription"].is_object());
+        assert!(data["setup"]["outputAudioTranscription"].is_object());
+        assert_eq!(
+            data["setup"]["generationConfig"]["responseModalities"],
+            json!(["AUDIO"])
+        );
+        assert_eq!(
+            data["setup"]["tools"],
+            setup("demo", Mode::Drive, Language::English)["setup"]["tools"]
+        );
+    }
+
+    #[test]
+    fn live_checks_duplicates_beyond_the_planner_budget() {
+        let mut controls: Vec<_> = (1..=410)
+            .map(|id| UiElement {
+                id,
+                role: "desktop-icon".into(),
+                name: format!("Icon {id}"),
+                dialog: None,
+                rect: [20., 20., 40., 40.],
+                focused: false,
+            })
+            .collect();
+        assert_eq!(
+            named_control("Icon 401", &controls).unwrap().unwrap().id,
+            401
+        );
+        controls[409].name = "ICON 401".into();
+        assert!(named_control("Icon 401", &controls).is_err());
+    }
+
+    #[test]
+    fn exact_live_labels_are_unambiguous_and_user_named_for_drive() {
+        let el = UiElement {
+            id: 7,
+            name: "My Folder".into(),
+            role: "desktop-icon".into(),
+            dialog: None,
+            rect: [30., 20., 40., 80.],
+            focused: false,
+        };
+        let controls = [el.clone()];
+        let found = named_control("my folder", &controls).unwrap().unwrap();
+        assert_eq!(center(found, [-3440., 100., 3440., 1440.]), (-3390., 160.));
+        assert!(named_control("folder", &controls).unwrap().is_none());
+        assert!(named_control("my folder", &[el.clone(), el]).is_err());
+        assert!(unique_named_target("Apri MY Folder.", found, &controls));
+        assert!(!unique_named_target("Apri MY Folders.", found, &controls));
+        assert!(explicitly_open_icon("Apri MY Folder.", &found.name));
+        assert!(!explicitly_open_icon("Do not open My Folder", &found.name));
+        assert!(matches!(
+            command("press #7").unwrap().action,
+            kestrel_protocol::Action::ElPress { id: 7 }
+        ));
+    }
 
     #[test]
     fn live_and_planner_share_reply_language_without_changing_tools() {
@@ -947,8 +1082,20 @@ mod tests {
         live_action_probe(Some(audio)).await
     }
 
+    fn live_test_profile() -> Result<(KestrelConfig, KestrelSecrets), String> {
+        let (mut cfg, secrets) = super::super::tests::opt_in_profile()?;
+        if let Some(value) = std::env::var_os("KESTREL_TEST_LIVE_MODEL") {
+            let value = value.to_str().ok_or("Invalid Live test model")?;
+            let model = gemini_model(value.strip_prefix("gemini-live:").unwrap_or(value))?;
+            cfg.live_model = format!("gemini-live:{model}");
+            cfg.live_fallbacks.clear();
+            cfg.validate()?;
+        }
+        Ok((cfg, secrets))
+    }
+
     async fn live_action_probe(audio: Option<Vec<u8>>) -> Result<(), String> {
-        let (cfg, secrets) = super::super::tests::opt_in_profile()?;
+        let (cfg, secrets) = live_test_profile()?;
         super::super::gemini::validate(&cfg, &secrets)?;
         let url = build_live_ws_url(&cfg.gemini_base_url)?;
         check_egress_url(url.as_str(), cfg.allow_cloud, Some(&cfg.allowed_hosts))?;
@@ -1050,7 +1197,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "uses GemRouter Live with a synthetic frame and question without device access"]
     async fn gemrouter_live_setup() -> Result<(), String> {
-        let (cfg, secrets) = super::super::tests::opt_in_profile()?;
+        let (cfg, secrets) = live_test_profile()?;
         super::super::gemini::validate(&cfg, &secrets)?;
         let url = build_live_ws_url(&cfg.gemini_base_url)?;
         check_egress_url(url.as_str(), cfg.allow_cloud, Some(&cfg.allowed_hosts))?;

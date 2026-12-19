@@ -197,6 +197,156 @@ async fn task(
 }
 
 #[tokio::test]
+async fn malformed_response_is_discarded_before_one_fresh_attempt() {
+    let (cfg, server) = mock(vec![
+        "click 40 50\nbad data",
+        "click 500 500",
+        "done \"verified\"",
+    ])
+    .await;
+    let desktop = Arc::new(Desktop::default());
+    let (result, _) = task(
+        cfg,
+        Mode::Drive,
+        desktop.clone(),
+        Default::default(),
+        approve(true),
+    )
+    .await;
+    assert_eq!(result.unwrap(), "verified");
+    let requests = server.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[1].to_string().contains("bad data"));
+    assert_eq!(desktop.frames.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        *desktop.actions.lock().unwrap(),
+        vec![Action::Click { x: -800., y: 550. }]
+    );
+
+    let (cfg, server) = mock(vec!["bad data", "bad data again"]).await;
+    let desktop = Arc::new(Desktop::default());
+    let (result, _) = task(
+        cfg,
+        Mode::Drive,
+        desktop.clone(),
+        Default::default(),
+        approve(true),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(server.await.unwrap().len(), 2);
+    assert_eq!(desktop.frames.load(Ordering::SeqCst), 2);
+    assert!(desktop.actions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn dense_desktop_lists_requested_icons_without_disclosing_the_rest() {
+    let controls: Vec<_> = (1..=512)
+        .map(|id| UiElement {
+            id,
+            role: "desktop-icon".into(),
+            name: match id {
+                391 => "Travel Photos".into(),
+                512 => "Photos Archive".into(),
+                _ => format!("Item {id}"),
+            },
+            rect: [10., 20., 30., 40.],
+            focused: false,
+            dialog: None,
+        })
+        .collect();
+    let listed = prompt_controls("Apri Travel Photos.", &controls);
+    assert_eq!(listed.len(), 160);
+    assert_eq!(listed[0].id, 391);
+    assert_eq!(listed[1].id, 512);
+    let message = observations(&frame(), &listed, true, &Default::default());
+    assert_eq!(message.lines().filter(|l| l.starts_with('#')).count(), 160);
+    assert!(!message.contains("Item 381"));
+    assert!(require_listed(&Action::ElPress { id: 391 }, &listed).is_ok());
+    assert!(require_listed(&Action::ElPress { id: 381 }, &listed).is_err());
+}
+
+#[test]
+fn desktop_control_centers_use_physical_bounds_independent_of_encoded_resolution() {
+    let frame = CapturedFrame {
+        region: [-3440., 100., 3440., 1440.],
+        width: 1024,
+        height: 429,
+        ..frame()
+    };
+    let control = UiElement {
+        id: 52,
+        role: "desktop-icon".into(),
+        name: "Example".into(),
+        rect: [2540., 320., 80., 80.],
+        focused: false,
+        dialog: None,
+    };
+    let obs = observations(&frame, &[&control], true, &Default::default());
+    assert!(obs.contains("#52 \"desktop-icon\" \"Example\" center=750.0 250.0"));
+    let cmd = parse_line("click 750 250", true).unwrap().unwrap();
+    let (x, y) = center(&control, frame.region);
+    assert_eq!((x, y), (-860., 460.));
+    assert_eq!(
+        map_command(cmd, kestrel_protocol::CoordSpace::Norm1000, &frame)
+            .unwrap()
+            .action,
+        Action::Click { x, y }
+    );
+}
+
+#[test]
+fn only_complete_unambiguous_builtin_requests_use_the_shortcut() {
+    assert_eq!(builtin_request("Apri la Calcolatrice."), Some("calc.exe"));
+    assert_eq!(builtin_request("Start Notepad!"), Some("notepad.exe"));
+    assert_eq!(builtin_request("Open File Explorer"), Some("explorer.exe"));
+    assert_eq!(builtin_request("Avvia Paint"), Some("mspaint.exe"));
+    for bad in [
+        "Do not open Calculator",
+        "apri Paint e poi altro",
+        "open notepad.exe file",
+        "open https://example.test",
+        "open cmd.exe",
+        "Apri \"Paint\"",
+        "open calc\nopen paint",
+    ] {
+        assert_eq!(builtin_request(bad), None);
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn explicit_builtin_open_uses_one_local_checked_action() {
+    let desktop = Arc::new(Desktop::default());
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let cfg = KestrelConfig {
+        risk_fast_path: true,
+        ..Default::default()
+    };
+    run_task(
+        "Open Calculator".into(),
+        cfg,
+        Default::default(),
+        Mode::Drive,
+        None,
+        None,
+        desktop.clone(),
+        Default::default(),
+        tx,
+        Arc::new(|_| panic!("explicit built-in action")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(desktop.frames.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *desktop.actions.lock().unwrap(),
+        vec![Action::Open {
+            target: "calc.exe".into()
+        }]
+    );
+}
+
+#[tokio::test]
 async fn drive_sends_one_automatic_action_per_new_frame() {
     let (cfg, server) = mock(vec![
         "click 500 500\ntype \"stale\"\ndone \"unverified\"",

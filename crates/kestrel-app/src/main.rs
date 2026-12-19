@@ -1,11 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
+mod hud;
+mod native;
 mod session;
+mod settings;
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+    mpsc,
 };
 
 use kestrel_brain::{
@@ -13,21 +17,26 @@ use kestrel_brain::{
     providers,
 };
 use kestrel_platform::{AudioController, PlatformEngine, host_engine, is_sensitive_exe};
+use kestrel_protocol::{AvatarState, ConfirmRequest};
 use kestrel_protocol::{
     DisplayInfo, Mode, OverlayMark, ProcessIdentity, WindowSummary, tr, tr_format,
 };
 use kestrel_safety::redact::redact;
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
-
-use desktop::{open_settings, resize_hud};
-use session::{
-    Active, respond_confirm, start_ptt, stop_all, stop_ptt, submit_text, test_microphone,
-    test_speaker, toggle_live,
-};
-
+use native::Command as Overlay;
+use session::{Active, test_microphone, test_speaker};
 type Shared = Arc<AppState>;
-type App<'a> = State<'a, Shared>;
+
+enum UiEvent {
+    Notify(String, bool),
+    Confirm(ConfirmRequest),
+    Dismiss(String),
+    Phase(AvatarState),
+    Mark(bool),
+    Started(Mode),
+    Finished,
+    SettingsChanged,
+    Tray(native::TrayEvent),
+}
 
 #[derive(Default)]
 struct Session {
@@ -85,13 +94,54 @@ struct AppState {
     audio: Arc<AudioController>,
     monitor_available: AtomicBool,
     capture_protected: AtomicBool,
-    overlay_origin: Mutex<[i32; 2]>,
+    hud: AtomicIsize,
+    ui: mpsc::Sender<UiEvent>,
+    overlay: mpsc::Sender<Overlay>,
+    ctx: std::sync::OnceLock<egui::Context>,
+    mic_level: AtomicU32,
     logs: Mutex<Vec<String>>,
     self_test: bool,
 }
 
 impl AppState {
-    fn log(&self, app: &AppHandle, line: String) {
+    fn new(
+        session: Session,
+        ui: mpsc::Sender<UiEvent>,
+        overlay: mpsc::Sender<Overlay>,
+        self_test: bool,
+    ) -> Shared {
+        let logs = session.startup_error.iter().cloned().collect();
+        Arc::new(AppState {
+            session: Mutex::new(session),
+            engine: host_engine(),
+            audio: Arc::new(AudioController::new()),
+            monitor_available: AtomicBool::new(false),
+            capture_protected: AtomicBool::new(false),
+            hud: AtomicIsize::new(0),
+            ui,
+            overlay,
+            ctx: std::sync::OnceLock::new(),
+            mic_level: AtomicU32::new(0),
+            logs: Mutex::new(logs),
+            self_test,
+        })
+    }
+    fn send(&self, event: UiEvent) -> bool {
+        let ok = self.ui.send(event).is_ok();
+        if let Some(ctx) = self.ctx.get() {
+            ctx.request_repaint();
+        }
+        ok
+    }
+    fn phase(&self, phase: AvatarState) {
+        let _ = self.overlay.send(Overlay::Avatar(phase));
+        self.send(UiEvent::Phase(phase));
+    }
+    fn mark(&self, mark: OverlayMark) {
+        self.send(UiEvent::Mark(!matches!(mark, OverlayMark::Clear)));
+        let _ = self.overlay.send(Overlay::Mark(mark));
+    }
+    fn log(&self, line: String) {
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -110,14 +160,13 @@ impl AppState {
             if list.len() >= 200 {
                 list.remove(0);
             }
-            list.push(line.clone());
+            list.push(line);
         }
-        let _ = app.emit_to("settings", "kestrel:log", line);
     }
 
-    fn error(&self, app: &AppHandle, message: String) {
-        self.log(app, tr_format!("Error · {message}", "Errore · {message}"));
-        let _ = app.emit_to("hud", "kestrel:error", message);
+    fn error(&self, message: String) {
+        self.log(tr_format!("Error · {message}", "Errore · {message}"));
+        self.send(UiEvent::Notify(message, true));
     }
 
     fn operational(&self) -> Result<(), String> {
@@ -128,14 +177,12 @@ impl AppState {
     }
 }
 
-#[derive(Serialize)]
 struct StatusSnapshot {
     mode: Mode,
     busy: bool,
     live_active: bool,
     ptt_active: bool,
     monitor_available: bool,
-    overlay_origin: [i32; 2],
     private_app: Option<String>,
     private_pid: Option<u32>,
     config: KestrelConfig,
@@ -147,15 +194,13 @@ struct StatusSnapshot {
     ptt_available: bool,
 }
 
-#[derive(Deserialize)]
 struct SaveSettingsPayload {
     config: KestrelConfig,
     gemini_api_key: Option<String>,
     openai_compat_api_key: Option<String>,
 }
 
-#[tauri::command]
-fn get_status(state: App<'_>) -> StatusSnapshot {
+fn get_status(state: &Shared) -> StatusSnapshot {
     let s = state.session.lock().unwrap();
     StatusSnapshot {
         mode: s.mode,
@@ -163,7 +208,6 @@ fn get_status(state: App<'_>) -> StatusSnapshot {
         live_active: s.active.as_ref().is_some_and(Active::live),
         ptt_active: s.active.as_ref().is_some_and(Active::recording),
         monitor_available: state.monitor_available.load(Ordering::Acquire),
-        overlay_origin: *state.overlay_origin.lock().unwrap(),
         private_app: s.target.as_ref().map(|(_, n)| n.clone()),
         private_pid: s.target.as_ref().map(|(id, _)| id.pid),
         config: s.config.clone(),
@@ -176,30 +220,26 @@ fn get_status(state: App<'_>) -> StatusSnapshot {
     }
 }
 
-#[tauri::command]
-fn set_mode(app: AppHandle, state: App<'_>, mode: Mode) -> Result<Mode, String> {
+fn set_mode(state: &Shared, mode: Mode) -> Result<Mode, String> {
     state
         .session
         .lock()
         .unwrap()
         .set_mode(mode, state.monitor_available.load(Ordering::Acquire))?;
-    let _ = app.emit("kestrel:mode", mode);
     Ok(mode)
 }
 
-#[tauri::command]
-fn list_displays(state: App<'_>) -> Vec<DisplayInfo> {
+fn list_displays(state: &Shared) -> Vec<DisplayInfo> {
     state.engine.displays()
 }
 
-#[derive(Serialize)]
+#[derive(Clone)]
 struct PrivateWindow {
     pid: u32,
     start_time: String,
     exe_name: String,
     title: String,
     sensitive: bool,
-    hwnd: isize,
 }
 
 fn available(w: &WindowSummary) -> bool {
@@ -211,8 +251,7 @@ fn available(w: &WindowSummary) -> bool {
         && !is_sensitive_exe(&w.exe_name)
 }
 
-#[tauri::command]
-async fn list_windows(state: App<'_>) -> Result<Vec<PrivateWindow>, String> {
+async fn list_windows(state: &Shared) -> Result<Vec<PrivateWindow>, String> {
     if state.self_test {
         return Ok(Vec::new());
     }
@@ -228,7 +267,6 @@ async fn list_windows(state: App<'_>) -> Result<Vec<PrivateWindow>, String> {
                 exe_name: w.exe_name,
                 title: w.title,
                 sensitive: false,
-                hwnd: w.hwnd,
             })
             .collect()
     })
@@ -257,10 +295,8 @@ fn resolve_target(
     ))
 }
 
-#[tauri::command]
 async fn set_private_target(
-    app: AppHandle,
-    state: App<'_>,
+    state: &Shared,
     pid: Option<u32>,
     start_time: Option<String>,
 ) -> Result<Option<String>, String> {
@@ -290,14 +326,11 @@ async fn set_private_target(
         // An authorization to operate in one app cannot follow a scope change.
         s.mode = Mode::DryRun;
     }
-    let _ = app.emit("kestrel:mode", Mode::DryRun);
-    let _ = app.emit("kestrel:private-app", name.clone());
-    let _ = app.emit("kestrel:overlay-mark", OverlayMark::Clear);
+    state.mark(OverlayMark::Clear);
     Ok(name)
 }
 
 fn persist(
-    app: &AppHandle,
     state: &Shared,
     settings: impl FnOnce(&Session) -> Result<(KestrelConfig, KestrelSecrets), String>,
 ) -> Result<(), String> {
@@ -330,26 +363,20 @@ fn persist(
         kestrel_platform::activate_ptt(s.ptt_available());
         (s.config.display_id, language_changed)
     };
-    if language_changed && let Err(e) = desktop::refresh_language(app) {
-        state.error(app, e.to_string());
+    if language_changed {
+        let _ = state.overlay.send(Overlay::Language);
     }
-    let _ = app.emit("kestrel:mode", Mode::DryRun);
-    let _ = app.emit("kestrel:settings-changed", ());
-    let _ = app.emit("kestrel:overlay-mark", OverlayMark::Clear);
-    if let Err(message) = desktop::position_overlay(app, state, display) {
-        state.error(app, message);
+    state.mark(OverlayMark::Clear);
+    state.send(UiEvent::SettingsChanged);
+    if let Err(message) = desktop::position_overlay(state, display) {
+        state.error(message);
     }
-    state.log(app, tr!("Settings saved", "Impostazioni salvate").into());
+    state.log(tr!("Settings saved", "Impostazioni salvate").into());
     Ok(())
 }
 
-#[tauri::command]
-async fn save_settings(
-    app: AppHandle,
-    state: App<'_>,
-    payload: SaveSettingsPayload,
-) -> Result<(), String> {
-    persist(&app, &state, |s| {
+async fn save_settings(state: &Shared, payload: SaveSettingsPayload) -> Result<(), String> {
+    persist(state, |s| {
         let secrets = s.secrets.updated(
             &s.config,
             &payload.config,
@@ -360,11 +387,10 @@ async fn save_settings(
     })
 }
 
-#[tauri::command]
-async fn import_gemrouter(app: AppHandle, state: App<'_>) -> Result<KestrelConfig, String> {
+async fn import_gemrouter(state: &Shared) -> Result<KestrelConfig, String> {
     state.operational()?;
     let (mut cfg, secrets) = config::import_gemrouter_dir(&config::default_gemrouter_dir())?;
-    persist(&app, &state, |s| {
+    persist(state, |s| {
         cfg.language = s.config.language;
         cfg.stt_language.clone_from(&s.config.stt_language);
         cfg.microphone_device
@@ -374,8 +400,7 @@ async fn import_gemrouter(app: AppHandle, state: App<'_>) -> Result<KestrelConfi
     Ok(cfg)
 }
 
-#[tauri::command]
-async fn list_microphones(state: App<'_>) -> Result<Vec<String>, String> {
+async fn list_microphones(state: &Shared) -> Result<Vec<String>, String> {
     if state.self_test {
         return Ok(Vec::new());
     }
@@ -390,8 +415,7 @@ async fn list_microphones(state: App<'_>) -> Result<Vec<String>, String> {
         })?
 }
 
-#[tauri::command]
-async fn test_vision(app: AppHandle, state: App<'_>) -> Result<u64, String> {
+async fn test_vision(state: &Shared) -> Result<u64, String> {
     state.operational()?;
     let (cfg, keys) = {
         let s = state.session.lock().unwrap();
@@ -405,7 +429,7 @@ async fn test_vision(app: AppHandle, state: App<'_>) -> Result<u64, String> {
     )
     .await;
     while let Ok(kestrel_brain::planner::BrainEvent::Log(line)) = rx.try_recv() {
-        state.log(&app, redact(&line, &keys.extra_for_redaction()));
+        state.log(redact(&line, &keys.extra_for_redaction()));
     }
     result.map_err(|_| {
         tr!(
@@ -415,8 +439,7 @@ async fn test_vision(app: AppHandle, state: App<'_>) -> Result<u64, String> {
     })?
 }
 
-#[tauri::command]
-async fn test_connection(state: App<'_>) -> Result<Vec<String>, String> {
+async fn test_connection(state: &Shared) -> Result<Vec<String>, String> {
     state.operational()?;
     let (cfg, keys) = {
         let s = state.session.lock().unwrap();
@@ -427,12 +450,18 @@ async fn test_connection(state: App<'_>) -> Result<Vec<String>, String> {
         .map_err(|e| redact(&e, &keys.extra_for_redaction()))
 }
 
-#[tauri::command]
-fn clear_overlay(app: AppHandle) {
-    let _ = app.emit("kestrel:overlay-mark", OverlayMark::Clear);
-}
-
 fn main() {
+    desktop::init_dpi();
+    if let Err(e) = run() {
+        if std::env::args_os().any(|a| a == "--self-test") {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        desktop::message(&e);
+        std::process::exit(1);
+    }
+}
+fn run() -> Result<(), String> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -457,56 +486,23 @@ fn main() {
     }
     session.config.language.activate();
     if !self_test && !desktop::first_instance() {
-        return;
+        return Ok(());
     }
-    let logs = session.startup_error.iter().cloned().collect();
-    let state = Arc::new(AppState {
-        session: Mutex::new(session),
-        engine: host_engine(),
-        audio: Arc::new(AudioController::new()),
-        monitor_available: AtomicBool::new(false),
-        capture_protected: AtomicBool::new(false),
-        overlay_origin: Mutex::new([0, 0]),
-        logs: Mutex::new(logs),
-        self_test,
-    });
-    let result = tauri::Builder::default()
-        .manage(state)
-        .invoke_handler(tauri::generate_handler![
-            get_status,
-            set_mode,
-            list_displays,
-            list_windows,
-            set_private_target,
-            save_settings,
-            import_gemrouter,
-            test_connection,
-            test_vision,
-            test_microphone,
-            list_microphones,
-            test_speaker,
-            respond_confirm,
-            stop_all,
-            clear_overlay,
-            open_settings,
-            resize_hud,
-            submit_text,
-            toggle_live,
-            start_ptt,
-            stop_ptt,
-        ])
-        .setup(|app| desktop::setup(app.handle(), app.state::<Shared>().inner().clone()))
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        if !self_test {
-            desktop::message(&tr_format!(
-                "Kestrel could not start. Check WebView2.\n{e}",
-                "Avvio non riuscito. Verifica WebView2.\n{e}"
-            ));
-        }
-        eprintln!("{e}");
-        std::process::exit(1);
+    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    let _entered = runtime.enter();
+    let (ui, events) = mpsc::channel();
+    let (tx, tray) = mpsc::channel();
+    let overlay = native::start(tx, self_test)?;
+    let state = AppState::new(session, ui, overlay, self_test);
+    let display = state.session.lock().unwrap().config.display_id;
+    if let Err(e) = desktop::position_overlay(&state, display) {
+        state.error(e);
     }
+    let result = hud::run(state.clone(), events, tray);
+    session::stop(&state);
+    let _ = state.overlay.send(Overlay::Quit);
+    runtime.shutdown_timeout(std::time::Duration::from_secs(3));
+    result
 }
 
 #[cfg(test)]

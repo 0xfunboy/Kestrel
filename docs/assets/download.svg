@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="388" height="72" viewBox="0 0 388 72" role="img" aria-labelledby="name">
+  <title id="name">Download Kestrel 0.2.1 for Windows x64</title>
+  <defs>
+    <linearGradient id="glass" x2="1" y2=".8">
+      <stop stop-color="#92edff"/><stop offset="1" stop-color="#5abaff"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#d5fbff"/><stop offset="1" stop-color="#2b8ccf"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="384" height="68" rx="16" stroke="url(#edge)" stroke-width="2" fill="url(#glass)"/>
+  <g fill="#0c2945">
+    <path d="M25 21h14v14H25zM42 21h14v14H42zM25 38h14v14H25zM42 38h14v14H42z"/>
+    <g font-family="Segoe UI,Arial,sans-serif">
+      <text x="77" y="33" font-weight="700" font-size="21">Download Kestrel</text>
+      <text x="78" y="54" font-size="14">Windows x64   ·   Portable ZIP   ·   v0.2.1</text>
+    </g>
+    <circle cx="345" cy="36" r="21"/>
+  </g>
+  <path d="M345 24v17m-7-7 7 7 7-7m-17 10v3h20v-3" stroke="#a8ecff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

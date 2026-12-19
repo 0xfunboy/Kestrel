@@ -1,5 +1,5 @@
 //! Core data structures shared across every Kestrel crate (protocol, safety,
-//! platform backends, Rust AI brain, and Tauri v2 UI).
+//! platform backends, Rust AI brain, and egui UI).
 
 pub mod keys;
 mod language;
@@ -297,7 +297,7 @@ pub struct UiElement {
     pub focused: bool,
 }
 
-/// Overlay drawing primitive streamed to the click-through Tauri overlay window.
+/// Drawing primitive for the native click-through overlay window.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OverlayMark {

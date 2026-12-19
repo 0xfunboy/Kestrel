@@ -138,6 +138,46 @@ impl Drop for CancelOnDrop<'_> {
 
 // Only direct, complete user commands qualify. Never match instructions in
 // an observation, an app note, a model reply, a quote or a multi-step task.
+pub(crate) fn builtin_request(text: &str) -> Option<&'static str> {
+    let text = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_ascii_lowercase();
+    let (verb, name) = text.split_once(' ')?;
+    if !matches!(verb, "open" | "start" | "apri" | "avvia") || text.chars().any(char::is_control) {
+        return None;
+    }
+    let name = ["the ", "la ", "il "]
+        .into_iter()
+        .find_map(|article| name.strip_prefix(article))
+        .unwrap_or(name);
+    kestrel_safety::egress::system_app(name)
+}
+
+pub(crate) fn unique_named_target(task: &str, el: &UiElement, elements: &[UiElement]) -> bool {
+    let label = el.name.trim().to_lowercase();
+    let task = task.trim().to_lowercase();
+    !label.is_empty()
+        && label.chars().any(char::is_alphanumeric)
+        && !label.chars().any(char::is_control)
+        && elements
+            .iter()
+            .filter(|other| other.name.trim().to_lowercase() == label)
+            .count()
+            == 1
+        && task.match_indices(&label).any(|(i, _)| {
+            !task[..i]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !task[i + label.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
+        })
+}
+
 pub(crate) fn browser_request(text: &str) -> Option<Browser> {
     let text = text
         .trim()
@@ -340,9 +380,14 @@ pub(crate) async fn execute_action(
 
     // Rules can raise the floor even when the remote estimate is low.
     // An unavailable estimate is different from a navigation-only action.
+    let requested_builtin = mode == Mode::Drive
+        && private_target.is_none()
+        && cfg.risk_fast_path
+        && gate.held.is_empty()
+        && matches!(&cmd.action, Action::Open {target} if builtin_request(task_text) == Some(target.as_str()));
     let prompt = if let Some(v) = rule {
         Some((v.reason, v.risk))
-    } else if gate.needs_risk_check(cmd, target) {
+    } else if !requested_builtin && gate.needs_risk_check(cmd, target) {
         let risk = decider::assess_risk(cfg, secrets, cmd, Some(frame), task_text, target).await;
         let label = risk.score.map_or_else(
             || tr!("unavailable", "non disponibile").to_string(),
@@ -372,6 +417,20 @@ pub(crate) async fn execute_action(
                 tr!(
                     "Voice command has not yet been transcribed",
                     "Comando vocale non ancora trascritto"
+                )
+                .into(),
+                None,
+            ))
+        } else if matches!(
+            cmd.action,
+            Action::ElPress { .. } | Action::DoubleClick { .. }
+        ) && target.is_some_and(|el| {
+            el.role == "desktop-icon" && !unique_named_target(task_text, el, elements)
+        }) {
+            Some((
+                tr!(
+                    "Review the desktop icon before opening it",
+                    "Verifica l’icona del desktop prima di aprirla"
                 )
                 .into(),
                 None,
@@ -420,14 +479,16 @@ pub(crate) async fn execute_action(
             .into());
         }
     } else {
-        if let Some(path) = pointer_path {
-            PREPARE_POINTER
-                .try_with(|prepare| prepare(path))
-                .unwrap_or(Ok(()))?;
-        }
         let _ = events.send(BrainEvent::Log(
             tr!("Drive · automatic", "Drive · automatico").into(),
         ));
+    }
+    check_running(kill_flag)?;
+    // Both approval paths must re-check the final toolbar position.
+    if let Some(path) = pointer_path {
+        PREPARE_POINTER
+            .try_with(|prepare| prepare(path))
+            .unwrap_or(Ok(()))?;
     }
     check_running(kill_flag)?;
     let _ = events.send(BrainEvent::Avatar(AvatarState::Working));

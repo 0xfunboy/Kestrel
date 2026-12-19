@@ -24,6 +24,28 @@ The [imported profile](../crates/kestrel-brain/src/config.rs) starts with `gemin
 
 Under **Models and voice → Transcription and Gemini Live**, set **Transcription model** to a supported `gemini:model` or `google:model` for push-to-talk dictation. Use `off` to disable dictation. **Spoken language** supplies a separate transcription hint. New profiles use `en`, and existing profiles retain their saved value. For example, use `it` to dictate in Italian while keeping English menus and replies. Leave the field blank to omit the hint. Select **Save** after editing.
 
+## Live through GemRouter
+
+The imported profile defaults to `gemini-live:gemini-4-live`. If your gateway exposes `gpt-realtime-2.1` through its Gemini Live bridge, select it as follows.
+
+1. Keep the existing Gemini / GemRouter base URL and key. In **Models and voice → Transcription and Gemini Live**, enter `gemini-live:gpt-realtime-2.1` in **Live model**. Leave Live alternatives empty to test that model alone.
+2. Select **Save**, stay in **Dry-Run** and choose a disposable private window. **Live** starts sharing microphone audio and images. Ask for a preview, then select **Stop**.
+3. Check **Activity** for the selected route. If a gateway omits model metadata, Kestrel cannot independently verify the upstream model. Use the request ID to check gateway logs.
+
+The Windows integration check succeeded with this alias using synthetic input. Availability depends on your gateway and account. The bridge handles upstream authentication and protocol translation. Kestrel sends the same native Gemini WebSocket setup and tools, including `close_browser` and input transcription in Drive. The change only affects Live. Planning, risk assessment and push-to-talk retain their own models.
+
+Maintainers can run the optional remote checks with the Freefall GemRouter profile and a Windows Italian voice. This consumes quota. The environment override applies only to the Live checks and disables their model alternatives. It leaves the saved app settings unchanged.
+
+```powershell
+$previous = $env:KESTREL_TEST_LIVE_MODEL
+try {
+    $env:KESTREL_TEST_LIVE_MODEL = 'gpt-realtime-2.1'
+    .\scripts\Test-GemRouter.ps1
+} finally {
+    $env:KESTREL_TEST_LIVE_MODEL = $previous
+}
+```
+
 ## Network and data boundaries
 
 - For remote endpoints, turn on **Allow cloud services** and use HTTPS or WSS. **Allowed HTTPS hosts** accepts up to 64 comma-separated hostnames without schemes, ports or paths. A nonempty list restricts remote connections to exact matches. An empty list allows all otherwise eligible hosts.
@@ -32,7 +54,7 @@ Under **Models and voice → Transcription and Gemini Live**, set **Transcriptio
 
 ## API contracts
 
-HTTP paths are relative to the selected API root. Both planner families use an independent 0–1000 grid on each axis, with the origin at top left.
+HTTP paths are relative to the selected API root. Both planner families use an independent 0–1000 grid on each axis, with the origin at top left. The center is always `500 500`, even on ultrawide displays. Kestrel maps the result back to physical desktop coordinates, including negative display origins. Accessibility IDs apply to the current observation only.
 
 | Role | Request | Expected result |
 |---|---|---|
@@ -51,3 +73,5 @@ Gemini inference requests carry `X-GemRouter-Task`, `X-GemRouter-Request-Id`, `X
 1. **Test connection** reads the catalog without a screenshot. **Test vision** sends a synthetic image to the active planner alone and may consume quota. If only the latter fails, check image support, the model ID and the response format.
 2. **401 or 403** — Check the key, bound root and model permissions. Authentication failures, explicit safety blocks and routing mismatches stop retries. On **429 or 503**, check capacity and the alternatives configured in Kestrel.
 3. **Live disconnects** — Verify WebSocket upgrades, native audio support and tool passthrough. Kestrel can try another Live model only before `setupComplete`. For silence, use **Models and voice → Test microphone** before saving the device. Check **Play Live voice replies** for audio playback.
+4. **Live cannot find a control** — Name the exact visible label. A unique matching label can resolve locally. Duplicate labels require disambiguation. When Live needs the grounding provider, it waits up to 15 seconds for the configured chain.
+5. **Drive reports invalid command syntax** — A malformed response can trigger one fresh planning request, which may consume quota. No command from the malformed response runs. Check that the selected model returns Kestrel command lines or supported native tools.

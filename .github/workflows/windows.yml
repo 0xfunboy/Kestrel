@@ -16,10 +16,14 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace --all-targets
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: tests/ui-synthetic
-      - run: npm test
-        working-directory: tests/ui-synthetic
-        env:
-          KESTREL_TEST_BROWSER: msedge
       - run: cargo +stable build --locked --release -p kestrel-app
+      - name: Check native executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath 'target/release/kestrel.exe'
+          if (!$exe.Length) { throw 'Empty executable' }
+          if (cargo +stable tree -p kestrel-app --locked | Select-String 'tauri v|webview2-com v') {
+            throw 'Unexpected web runtime dependency'
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256

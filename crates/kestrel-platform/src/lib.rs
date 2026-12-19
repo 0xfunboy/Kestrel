@@ -100,16 +100,33 @@ impl BgraFrame {
         let scale = max_edge as f64 / longest as f64;
         let nw = ((self.width as f64 * scale).round() as u32).max(1);
         let nh = ((self.height as f64 * scale).round() as u32).max(1);
-        let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+        // Integrate the whole source footprint of each output pixel. Sampling
+        // just its top-left corner drops narrow glyphs and small icon details.
+        // Keep weights in integer subpixels, even for fractional scale factors.
+        let axis = |index: u32, src: u32, dst: u32| {
+            let unit = u64::from(dst);
+            let left = u64::from(index) * u64::from(src);
+            let right = left + u64::from(src);
+            (left / unit..right.div_ceil(unit))
+                .map(move |i| (i as usize, right.min((i + 1) * unit) - left.max(i * unit)))
+        };
+        let area = u64::from(self.width) * u64::from(self.height);
+        let pixels = self.data.as_chunks::<4>().0;
+        let mut out = Vec::with_capacity(nw as usize * nh as usize * 4);
         for y in 0..nh {
-            let sy =
-                ((y as u64 * self.height as u64) / nh as u64).min(self.height as u64 - 1) as usize;
+            let rows = axis(y, self.height, nh);
             for x in 0..nw {
-                let sx = ((x as u64 * self.width as u64) / nw as u64).min(self.width as u64 - 1)
-                    as usize;
-                let si = (sy * self.width as usize + sx) * 4;
-                let di = (y as usize * nw as usize + x as usize) * 4;
-                out[di..di + 4].copy_from_slice(&self.data[si..si + 4]);
+                let columns = axis(x, self.width, nw);
+                let mut sum = [0_u64; 4];
+                for (sy, wy) in rows.clone() {
+                    for (sx, wx) in columns.clone() {
+                        let px = pixels[sy * self.width as usize + sx];
+                        for k in 0..4 {
+                            sum[k] += u64::from(px[k]) * wx * wy;
+                        }
+                    }
+                }
+                out.extend(sum.map(|value| ((value + area / 2) / area) as u8));
             }
         }
         BgraFrame {
@@ -444,6 +461,31 @@ pub fn pcm16_to_wav(samples: &[i16], sample_rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_preserves_thin_strokes_and_fractional_pixel_coverage() {
+        let line = BgraFrame {
+            width: 3,
+            height: 1,
+            data: vec![0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255],
+        };
+        assert_eq!(line.fit(2).data, [85, 0, 0, 255, 85, 0, 0, 255]);
+        let wide = BgraFrame {
+            width: 344,
+            height: 144,
+            data: [24, 42, 128, 255].repeat(344 * 144),
+        };
+        let scaled = wide.fit(192);
+        assert_eq!((scaled.width, scaled.height), (192, 80));
+        assert!(
+            scaled
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [24, 42, 128, 255])
+        );
+    }
 
     #[test]
     fn masks_sensitive_rects_with_padding() {

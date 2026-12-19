@@ -6,8 +6,16 @@
   <a href="https://github.com/0xfunboy/Kestrel/actions/workflows/windows.yml"><img alt="Windows CI" src="https://github.com/0xfunboy/Kestrel/actions/workflows/windows.yml/badge.svg"></a>
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2373CC">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-C96336">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-247C91">
+  <img alt="egui and Glow" src="https://img.shields.io/badge/egui-Glow-247C91">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-22866C"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/0xfunboy/Kestrel/releases/download/v0.2.1/Kestrel-windows-x64.zip"><img src="docs/assets/download.svg" width="338" alt="Download Kestrel 0.2.1 for Windows x64 (portable ZIP)"></a>
+  <br>
+  <a href="https://github.com/0xfunboy/Kestrel/releases/download/v0.2.1/kestrel.exe">Standalone EXE</a> ·
+  <a href="https://github.com/0xfunboy/Kestrel/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 checksums</a> ·
+  <a href="https://github.com/0xfunboy/Kestrel/releases/tag/v0.2.1">Release notes</a>
 </p>
 
 <p align="center">
@@ -31,7 +39,9 @@
 
 ### 1. Build on Windows
 
-Install Rust stable with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++**, the Windows SDK and Microsoft Edge WebView2. Open PowerShell in a normal user session.
+If you have the portable ZIP, extract it and start `kestrel.exe` as a standard user. The toolbar and settings use egui with the Glow renderer. Windows needs a graphics driver with working OpenGL support. The overlay and tray menu use native Windows APIs. Models run separately.
+
+To build from source, install Rust stable with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Open PowerShell in a normal user session.
 
 ```powershell
 git clone https://github.com/0xfunboy/Kestrel.git
@@ -39,8 +49,6 @@ cd Kestrel
 cargo build --locked --release -p kestrel-app
 .\target\release\kestrel.exe
 ```
-
-The executable embeds the HTML, CSS and JavaScript interface. Models run separately. Node.js is only needed for browser-based UI tests. If you already have a portable build, extract it and run `kestrel.exe` without administrator privileges.
 
 Kestrel opens in English by default. To switch to Italian, open **Settings** using the gear on the toolbar, choose **Italiano** under **Interface language** and select **Save**. The toolbar, settings and tray menu update immediately. The planner and Gemini Live use the selected language for replies unless you ask for another language.
 
@@ -85,7 +93,14 @@ The test window closes after eight minutes. It uses English labels independently
   <img src="docs/assets/overlay.png" width="800" alt="Cursor, listening, target and confirmation markers on light and dark backgrounds">
 </p>
 
-The planner takes a fresh observation after an action. Local rules can block a command or require approval. The default risk threshold is 60%, with an upper limit of 75% for automatic execution. The local estimator uses keywords and can miss risks. A confirmation expires after 60 seconds.
+### How Drive handles a request
+
+- **Direct commands.** With the risk shortcut enabled and no private app selected, a complete request such as “Open Calculator” can launch Calculator, Notepad, Paint or File Explorer locally. “Close Edge” requests a normal close of one matching window in scope. Save prompts stay with you. Dictation still uses your transcription provider.
+- **Visible targets.** The planner receives an antialiased image and up to 160 relevant controls with their centers. Outside private mode, Kestrel can look up to 512 visible desktop icons by name and check the target again before activation. Name the icon exactly and keep it unobstructed.
+- **Fresh evidence.** The planner runs at most one desktop action per observation. If a Drive reply has invalid command syntax, Kestrel discards the entire reply and can request one correction on a fresh image within the step budget. A repeated action on an unchanged screen stops the task.
+- **Taking over.** Click, scroll or type in another app to interrupt active Drive control. Moving the pointer alone does not stop it. Use **Stop** or double **Esc** for an explicit stop.
+
+Local rules can block a command or require approval. The default risk threshold is 60%. Scores at or above 75% always require confirmation. The local estimator uses keywords and can miss risks. A confirmation expires after 60 seconds.
 
 <details>
 <summary><strong>See a one-time approval prompt</strong></summary>
@@ -100,11 +115,13 @@ Check the app, target, text and effect. Scroll to the end of long commands to en
 <table>
   <tr>
     <td width="55%"><img src="docs/assets/settings.png" alt="Connection panel with a local Ollama model and cloud access off"></td>
-    <td width="45%"><img src="docs/assets/settings-microphone.png" alt="Device picker and microphone meter with a simulated test device"></td>
+    <td width="45%"><img src="docs/assets/settings-microphone.png" alt="Microphone picker, audio tests and model settings"></td>
   </tr>
 </table>
 
 For dictation, open **Models and voice → Transcription and Gemini Live**. Enter a supported Gemini model in **Transcription model** and set **Spoken language** to the language you speak, such as `en` or `it`. This is a separate hint for push-to-talk transcription. New profiles use `en`. Upgrades and interface language changes preserve your saved hint. Select **Save** to apply changes.
+
+If your GemRouter gateway offers it, set **Live model** to `gemini-live:gpt-realtime-2.1` and save. This option uses the existing Gemini Live bridge and Gemini credentials. See [Live through GemRouter](docs/providers.md#live-through-gemrouter) for setup and verification.
 
 | Control | Behavior |
 | --- | --- |
@@ -136,7 +153,7 @@ flowchart LR
 - **Capture scope.** Private mode follows a process and its start time. If that process owns several windows, the captured window can change. Keep sensitive content closed.
 - **Network.** Dry-Run and Guide can still send images, labels and task text to a remote provider. Check every model role and fallback. An empty host list permits all otherwise eligible hosts when cloud access is on.
 - **Credentials.** Windows DPAPI protects saved keys for the current Windows user. App notes and preferences remain readable. The activity panel retains up to 200 events in process memory.
-- **Visual accuracy.** Dense desktops, small icons, overlapping windows and wide displays can produce incorrect targets. Prefer a single app and verify with Guide. The default image long edge is 1024 pixels. The planner setting can be raised to 2048. Live video is capped at 1024.
+- **Visual accuracy.** Dense desktops, small icons, overlapping windows and wide displays can produce incorrect targets. Prefer a single app and verify with Guide. New profiles use a 1920-pixel long edge for planning. Existing profiles keep the saved resolution. For a wide display, try 1920 or 2048 under **Screen and privacy**. Higher resolutions send more detail to your chosen model. Live video is capped at 1024.
 - **Platform.** Windows x64 is the supported development target. The Linux and macOS backends are incomplete. Local builds are unsigned.
 
 Read the [security policy](SECURITY.md) before enabling real actions or reporting a security issue.
@@ -145,13 +162,12 @@ Read the [security policy](SECURITY.md) before enabling real actions or reportin
 
 | Path | Responsibility |
 | --- | --- |
-| `crates/kestrel-app` | Tauri windows, tray, IPC permissions and session lifecycle |
+| `crates/kestrel-app` | Native egui toolbar, settings, approval prompts and session lifecycle |
+| `crates/kestrel-app/src/native` | Win32 tray menu and click-through overlay |
 | `crates/kestrel-brain` | Planning, provider adapters, transcription, Live tools and risk assessment |
 | `crates/kestrel-platform` | Screen capture, UI Automation, input, audio and global shortcuts |
 | `crates/kestrel-protocol` | Commands, coordinates and shared types |
 | `crates/kestrel-safety` | Action rules, network checks, redaction and local file protection |
-| `ui` | WebView2 toolbar, settings and transparent overlay |
-| `tests/ui-synthetic` | Browser tests with simulated IPC and devices |
 
 ## Build and verification
 
@@ -161,18 +177,12 @@ Run these checks from the repository root. The default test suite skips tests re
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
-.\target\release\kestrel.exe --self-test
+cargo build --locked --release -p kestrel-app
+$test = Start-Process -FilePath .\target\release\kestrel.exe -ArgumentList --self-test -WindowStyle Hidden -Wait -PassThru
+$test.ExitCode
 ```
 
-For the UI suite, use Node.js 20 or newer with Chrome or Edge.
-
-```powershell
-cd tests\ui-synthetic
-npm ci --ignore-scripts
-$env:KESTREL_TEST_BROWSER = 'msedge'
-npm test
-cd ..\..
-```
+Run `--self-test` in an interactive Windows session with OpenGL available. It renders synthetic toolbar, confirmation and settings views, including the Italian interface, and exercises native window protection. It skips your saved profile, providers, desktop capture and microphone. Exit code `0` means the check passed. A nonzero exit warrants checking the graphics driver and Windows session before testing real actions.
 
 **Packaging** requires PowerShell 7 and an interactive Windows session. Run `.\scripts\Release-Windows.ps1` to build the portable ZIP, verify its contents and write SHA-256 checksums in `dist`. Use `-Stage` for a separate staging directory while a portable copy is running.
 

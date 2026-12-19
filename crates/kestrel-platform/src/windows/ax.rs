@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use kestrel_protocol::UiElement;
 use kestrel_protocol::{tr, tr_format};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
@@ -14,10 +14,12 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation2, IUIAutomationCondition, IUIAutomationElement,
     IUIAutomationInvokePattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
-    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
     UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
-    UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
     UIA_RadioButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TogglePatternId,
     UIA_ValuePatternId,
 };
@@ -28,6 +30,9 @@ use super::{
     input::check_cancel,
     probe::{self, WindowToken},
 };
+
+const MAX_APP_CONTROLS: usize = 80;
+const MAX_DESKTOP_ICONS: usize = 512;
 
 struct Apartment;
 
@@ -172,16 +177,25 @@ fn describe(
     token: WindowToken,
     observation: &Observation,
     id: u32,
+    desktop: bool,
+    cached: bool,
 ) -> Option<UiElement> {
     unsafe {
-        if el.CurrentIsPassword().ok()?.as_bool()
-            || el.CurrentIsOffscreen().ok()?.as_bool()
-            || el.CurrentProcessId().ok()? as u32 != token.pid
+        // A single batched UIA read avoids thousands of cross-process calls
+        // on dense desktops. Immediately before a dispatch always read live.
+        macro_rules! prop {
+            ($cache:ident, $live:ident) => {
+                if cached { el.$cache() } else { el.$live() }
+            };
+        }
+        if prop!(CachedIsPassword, CurrentIsPassword).ok()?.as_bool()
+            || prop!(CachedIsOffscreen, CurrentIsOffscreen).ok()?.as_bool()
+            || prop!(CachedProcessId, CurrentProcessId).ok()? as u32 != token.pid
         {
             return None;
         }
-        let role = role_label(el.CurrentControlType().ok()?.0)?;
-        let rect = physical_rect(el.CurrentBoundingRectangle().ok()?);
+        let role = role_label(prop!(CachedControlType, CurrentControlType).ok()?.0)?;
+        let rect = physical_rect(prop!(CachedBoundingRectangle, CurrentBoundingRectangle).ok()?);
         let [x, y, w, h] = rect;
         let region = observation.region;
         if w < 4.0
@@ -195,7 +209,18 @@ fn describe(
         {
             return None;
         }
-        let name = el.CurrentName().ok()?.to_string();
+        let role = if desktop {
+            if role != "item" || !visible_icon(observation, token, rect) {
+                return None;
+            }
+            "desktop-icon"
+        } else {
+            role
+        };
+        let name = prop!(CachedName, CurrentName).ok()?.to_string();
+        if desktop && name.chars().count() > 80 {
+            return None;
+        }
         let name = name.trim().chars().take(80).collect::<String>();
         if name.is_empty() && role != "field" {
             return None;
@@ -206,9 +231,29 @@ fn describe(
             name,
             dialog: None,
             rect: [x - region[0], y - region[1], w, h],
-            focused: el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()),
+            focused: prop!(CachedHasKeyboardFocus, CurrentHasKeyboardFocus)
+                .is_ok_and(|b| b.as_bool()),
         })
     }
+}
+
+// Never export another window's covered desktop labels or let a stale
+// position select an icon which has since been obscured.
+fn visible_icon(observation: &Observation, token: WindowToken, rect: [f64; 4]) -> bool {
+    if observation.private.is_some() {
+        return false;
+    }
+    let [x, y, w, h] = rect;
+    let point = POINT {
+        x: (x + w / 2.).round() as i32,
+        y: (y + h / 2.).round() as i32,
+    };
+    observation
+        .windows
+        .iter()
+        .find(|(_, r)| probe::intersects(*r, rect))
+        .is_some_and(|(front, _)| *front == token)
+        && probe::window_at(point) == token.handle()
 }
 
 fn controls(
@@ -218,6 +263,7 @@ fn controls(
 ) -> Result<Vec<(UiElement, IUIAutomationElement)>, String> {
     observation.verify_window(token)?;
     let mut out = Vec::new();
+    let desktop = probe::desktop_host(token);
     unsafe {
         let enabled = automation
             .client
@@ -227,17 +273,57 @@ fn controls(
             .client
             .ElementFromHandle(token.handle())
             .map_err(|e| e.to_string())?;
-        let found = root
-            .FindAll(TreeScope_Descendants, &enabled)
-            .map_err(|e| e.to_string())?;
-        for i in 0..found.Length().unwrap_or(0).min(240) {
-            if out.len() >= 80 {
+        let found = if desktop {
+            if observation.private.is_some() {
+                return Ok(out);
+            }
+            let client = &automation.client;
+            let items = client
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_ListItemControlTypeId.0),
+                )
+                .map_err(|e| e.to_string())?;
+            let enabled_items = client
+                .CreateAndCondition(&enabled, &items)
+                .map_err(|e| e.to_string())?;
+            let cache = client.CreateCacheRequest().map_err(|e| e.to_string())?;
+            for property in [
+                UIA_IsPasswordPropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_ProcessIdPropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_NamePropertyId,
+                UIA_HasKeyboardFocusPropertyId,
+            ] {
+                cache.AddProperty(property).map_err(|e| e.to_string())?;
+            }
+            root.FindAllBuildCache(TreeScope_Descendants, &enabled_items, &cache)
+        } else {
+            root.FindAll(TreeScope_Descendants, &enabled)
+        }
+        .map_err(|e| e.to_string())?;
+        let (limit, scan) = if desktop {
+            (MAX_DESKTOP_ICONS, 1024)
+        } else {
+            (MAX_APP_CONTROLS, 240)
+        };
+        for i in 0..found.Length().unwrap_or(0).min(scan) {
+            if out.len() >= limit {
                 break;
             }
             let Ok(el) = found.GetElement(i) else {
                 continue;
             };
-            if let Some(summary) = describe(&el, token, observation, (out.len() + 1) as u32) {
+            if let Some(summary) = describe(
+                &el,
+                token,
+                observation,
+                (out.len() + 1) as u32,
+                desktop,
+                desktop,
+            ) {
                 out.push((summary, el));
             }
         }
@@ -247,17 +333,44 @@ fn controls(
 }
 
 pub(super) fn read_elements(observation: &Observation) -> Vec<UiElement> {
-    let Some(token) = observation.active else {
-        return Vec::new();
-    };
     let Ok(automation) = Automation::new() else {
         return Vec::new();
     };
-    controls(&automation, observation, token)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(summary, _)| summary)
-        .collect()
+    let mut out = Vec::new();
+    let mut icons = 0;
+    let mut append = |token| {
+        if icons >= MAX_DESKTOP_ICONS {
+            return;
+        }
+        for (mut el, _) in controls(&automation, observation, token).unwrap_or_default() {
+            if el.role == "desktop-icon" {
+                if icons >= MAX_DESKTOP_ICONS {
+                    break;
+                }
+                icons += 1;
+            }
+            el.id = (out.len() + 1) as u32;
+            out.push(el);
+        }
+    };
+    if let Some(token) = observation.active {
+        append(token);
+    }
+    if observation.private.is_none() {
+        // A fully covered desktop contributes no controls. Avoid an expensive
+        // UIA query for all its descendants in the common maximized case.
+        let [x, y, w, h] = observation.region;
+        for &(token, r) in &observation.windows {
+            if probe::desktop_host(token) {
+                if Some(token) != observation.active {
+                    append(token);
+                }
+            } else if probe::contains(r, x, y) && probe::contains(r, x + w - 1., y + h - 1.) {
+                break;
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn check_keyboard_target(token: WindowToken) -> Result<(), String> {
@@ -289,7 +402,27 @@ pub(super) fn act_on_element(
     focus_only: bool,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
-    let token = observation.active.ok_or(tr!(
+    let desktop = el.role == "desktop-icon";
+    let token = if desktop {
+        if text.is_some() || focus_only || observation.private.is_some() {
+            return Err(tr!(
+                "Only desktop icon activation is supported.",
+                "Le icone del desktop possono solo essere attivate."
+            )
+            .into());
+        }
+        let [x, y, w, h] = el.rect;
+        let area = [x + observation.region[0], y + observation.region[1], w, h];
+        observation
+            .windows
+            .iter()
+            .find(|(_, r)| probe::intersects(*r, area))
+            .map(|(token, _)| *token)
+            .filter(|token| probe::desktop_host(*token) && visible_icon(observation, *token, area))
+    } else {
+        observation.active
+    }
+    .ok_or(tr!(
         "The capture contains no active window.",
         "Nessuna finestra attiva nella cattura."
     ))?;
@@ -311,7 +444,9 @@ pub(super) fn act_on_element(
     }
     let verify = || -> Result<(), String> {
         observation.verify_window(token)?;
-        if !describe(target, token, observation, el.id).is_some_and(|c| same_control(&c, el)) {
+        if !describe(target, token, observation, el.id, desktop, false)
+            .is_some_and(|c| same_control(&c, el))
+        {
             return Err(tr!(
                 "The control is no longer available.",
                 "Il controllo non è più disponibile."
@@ -377,7 +512,8 @@ pub(super) fn act_on_element(
             })?;
             return Ok(format!("invoked #{}", el.id));
         }
-        if let Ok(pat) = target.GetCurrentPattern(UIA_TogglePatternId)
+        if !desktop
+            && let Ok(pat) = target.GetCurrentPattern(UIA_TogglePatternId)
             && let Ok(tog) = pat.cast::<IUIAutomationTogglePattern>()
         {
             verify()?;

@@ -279,6 +279,26 @@ pub(super) fn window_at(pt: POINT) -> HWND {
     unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) }
 }
 
+/// Desktop icons can live under Progman or its WorkerW sibling. A window
+/// class alone is insufficient to identify the shell.
+pub(super) fn desktop_host(token: WindowToken) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetShellWindow};
+    let shell = unsafe { GetShellWindow() };
+    if shell.is_invalid() || pid_of(shell) != token.pid {
+        return false;
+    }
+    if token.handle() == shell {
+        return true;
+    }
+    let mut name = [0; 32];
+    let n = unsafe { GetClassNameW(token.handle(), &mut name) };
+    n > 0
+        && name[..n as usize]
+            .iter()
+            .copied()
+            .eq("WorkerW".encode_utf16())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct WindowToken {
     pub hwnd: isize,

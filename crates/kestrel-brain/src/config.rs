@@ -9,7 +9,7 @@ use kestrel_protocol::{tr, tr_format};
 use kestrel_safety::fs_security::{reject_symlink, write_private_file};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KestrelConfig {
     /// Application messages and the default language for assistant replies.
@@ -93,7 +93,7 @@ impl Default for KestrelConfig {
             stt_fallbacks: Vec::new(),
             stt_language: "en".into(),
             microphone_device: String::new(),
-            max_edge: 1024,
+            max_edge: 1920,
             jpeg_quality: 72,
             max_turns: 10,
             risk_threshold: 0.6,
@@ -420,7 +420,7 @@ pub fn gemrouter_profile(base_url: &str) -> KestrelConfig {
         ],
         stt_model: "gemini:gemini-3.5-flash-lite".into(),
         stt_fallbacks: vec!["gemini:gemini-3.1-flash-lite".into()],
-        max_edge: 1024,
+        max_edge: 1920,
         risk_fast_path: true,
         ..KestrelConfig::default()
     }

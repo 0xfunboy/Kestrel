@@ -36,8 +36,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 dirs = "6.0"
 cpal = "0.15"
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-build = "2"
+egui = "0.33"
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 
 [profile.release]
 lto = "thin"
