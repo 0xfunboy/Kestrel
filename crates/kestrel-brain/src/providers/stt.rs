@@ -4,6 +4,7 @@
 use super::{gemini, routing, transport};
 use base64::Engine;
 use kestrel_platform::pcm16_to_wav;
+use kestrel_protocol::{tr, tr_format};
 use serde_json::json;
 
 use crate::config::{KestrelConfig, KestrelSecrets, split_spec};
@@ -11,9 +12,11 @@ use crate::config::{KestrelConfig, KestrelSecrets, split_spec};
 pub fn validate(cfg: &KestrelConfig, secrets: &KestrelSecrets) -> Result<(), String> {
     cfg.validate()?;
     if cfg.stt_model == "off" {
-        return Err(
-            "Dettatura disattivata. Configura un modello STT Gemini nelle impostazioni.".into(),
-        );
+        return Err(tr!(
+            "Dictation is off. Choose a Gemini speech-to-text model in settings.",
+            "Dettatura disattivata. Configura un modello STT Gemini nelle impostazioni."
+        )
+        .into());
     }
     gemini::validate(cfg, secrets)
 }
@@ -25,7 +28,11 @@ pub async fn transcribe_pcm16(
 ) -> Result<String, String> {
     validate(cfg, secrets)?;
     if !(1600..=960_000).contains(&samples_16k.len()) {
-        return Err("Registra da 0,1 a 60 secondi di audio".into());
+        return Err(tr!(
+            "Record between 0.1 and 60 seconds of audio",
+            "Registra da 0,1 a 60 secondi di audio"
+        )
+        .into());
     }
     let wav = pcm16_to_wav(samples_16k, 16_000);
     let mut chain = vec![cfg.stt_model.clone()];
@@ -35,7 +42,11 @@ pub async fn transcribe_pcm16(
     for spec in chain {
         let (vendor, model) = split_spec(&spec);
         if matches!(vendor, "off" | "") {
-            return Err("Dettatura disattivata nelle impostazioni".into());
+            return Err(tr!(
+                "Dictation is off in settings",
+                "Dettatura disattivata nelle impostazioni"
+            )
+            .into());
         }
         if matches!(vendor, "gemini" | "google") {
             let clean = if model.is_empty() {
@@ -45,13 +56,17 @@ pub async fn transcribe_pcm16(
             };
             match transcribe_gemini(cfg, secrets, clean, &wav).await {
                 Ok(text) if !text.trim().is_empty() => return Ok(text.trim().to_string()),
-                Ok(_) => return Err("Nessuna voce rilevata".into()),
+                Ok(_) => return Err(tr!("No speech detected", "Nessuna voce rilevata").into()),
                 Err(e) if routing::terminal(&e) => return Err(e),
-                Err(e) => errors.push(format!("{spec}: {e}")),
+                Err(e) => errors.push(format!("{spec} · {e}")),
             }
         }
     }
-    Err(format!("Trascrizione non riuscita: {}", errors.join(" | ")))
+    Err(tr_format!(
+        "Transcription failed. {}",
+        "Trascrizione non riuscita. {}",
+        errors.join(" | ")
+    ))
 }
 
 async fn transcribe_gemini(

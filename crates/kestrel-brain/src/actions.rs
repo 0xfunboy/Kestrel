@@ -1,4 +1,5 @@
 //! Single dispatch boundary shared by planner and voice tools.
+use kestrel_protocol::{tr, tr_format};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -32,7 +33,7 @@ pub async fn with_pointer_guard<F: std::future::Future>(
 
 pub(crate) fn check_running(kill: &AtomicBool) -> Result<(), String> {
     if kill.load(Ordering::SeqCst) {
-        Err("Attività interrotta".into())
+        Err(tr!("Task stopped", "Attività interrotta").into())
     } else {
         Ok(())
     }
@@ -53,21 +54,29 @@ pub(crate) fn map_command(
         || frame.region[3] < 1.
         || !frame.region.iter().all(|n| n.is_finite())
     {
-        return Err("Dimensioni di cattura non valide".into());
+        return Err(tr!(
+            "Invalid capture dimensions",
+            "Dimensioni di cattura non valide"
+        )
+        .into());
     }
     let map = |x: &mut f64, y: &mut f64| -> Result<(), String> {
         if !(0.0..=width).contains(x)
             || !(0.0..=height).contains(y)
             || (space == CoordSpace::Pixels && (*x == width || *y == height))
         {
-            return Err("Coordinate fuori dall'immagine".into());
+            return Err(tr!(
+                "Coordinates outside the image",
+                "Coordinate fuori dall'immagine"
+            )
+            .into());
         }
         (*x, *y) = map_coords(*x, *y, space, frame.width, frame.height, frame.region);
         Ok(())
     };
     let extent = |value: &mut f64, limit: f64, physical: f64| -> Result<(), String> {
         if !value.is_finite() || *value <= 0. || *value > limit {
-            return Err("Dimensione del segno non valida".into());
+            return Err(tr!("Invalid marker size", "Dimensione del segno non valida").into());
         }
         *value = *value / limit * physical;
         Ok(())
@@ -102,10 +111,12 @@ pub(crate) fn map_command(
 }
 
 pub(crate) fn element_by_id(id: u32, elements: &[UiElement]) -> Result<&UiElement, String> {
-    elements
-        .iter()
-        .find(|el| el.id == id)
-        .ok_or_else(|| format!("Elemento #{id} assente nella schermata corrente"))
+    elements.iter().find(|el| el.id == id).ok_or_else(|| {
+        tr_format!(
+            "Element #{id} is missing from the current screen",
+            "Elemento #{id} assente nella schermata corrente"
+        )
+    })
 }
 
 pub(crate) fn center(el: &UiElement, [ox, oy, ..]: [f64; 4]) -> (f64, f64) {
@@ -158,7 +169,11 @@ pub(crate) async fn close_browser(
     check_running(kill)?;
     let _ = events.send(BrainEvent::Avatar(AvatarState::Working));
     let _ = events.send(BrainEvent::Log(
-        "Drive · richiesta di chiusura finestra a Windows".into(),
+        tr!(
+            "Drive · asked Windows to close the window",
+            "Drive · richiesta di chiusura finestra a Windows"
+        )
+        .into(),
     ));
     let mut guard = CancelOnDrop(Some(kill));
     let (engine, flag, target) = (engine.clone(), kill.clone(), target.cloned());
@@ -170,13 +185,27 @@ pub(crate) async fn close_browser(
         }),
     )
     .await
-    .map_err(|_| "Windows non ha risposto. Verifica la finestra prima di riprovare.")?
-    .map_err(|_| "Chiusura della finestra non verificata")?;
+    .map_err(|_| {
+        tr!(
+            "Windows did not respond. Check the window before trying again.",
+            "Windows non ha risposto. Verifica la finestra prima di riprovare."
+        )
+    })?
+    .map_err(|_| {
+        tr!(
+            "Could not verify that the window closed",
+            "Chiusura della finestra non verificata"
+        )
+    })?;
     guard.0 = None;
     check_running(kill)?;
     let result = result?;
     let _ = events.send(BrainEvent::Log(
-        "Drive · chiusura finestra verificata".into(),
+        tr!(
+            "Drive · confirmed the window closed",
+            "Drive · chiusura finestra verificata"
+        )
+        .into(),
     ));
     Ok(result)
 }
@@ -199,14 +228,22 @@ pub(crate) async fn execute_action(
 ) -> Result<String, String> {
     check_running(kill_flag)?;
     if mode == Mode::Guide || cmd.is_guide_only() {
-        return Err("Azione non disponibile in Guida".into());
+        return Err(tr!(
+            "This action is unavailable in Guide mode",
+            "Azione non disponibile in Guida"
+        )
+        .into());
     }
     if mode == Mode::Background && private_target.is_none() {
-        return Err("Seleziona un'app privata".into());
+        return Err(tr!("Select a private app", "Seleziona un'app privata").into());
     }
     // Never leave physical keys or a mouse button down across model calls.
     if matches!(cmd.action, Action::Hold { .. } | Action::Release { .. }) {
-        return Err("Usa una combinazione di tasti o un trascinamento singolo".into());
+        return Err(tr!(
+            "Use a keyboard shortcut or a single drag",
+            "Usa una combinazione di tasti o un trascinamento singolo"
+        )
+        .into());
     }
     let element = match cmd.action {
         Action::ElPress { id } | Action::ElType { id, .. } | Action::Focus { id } => {
@@ -221,15 +258,25 @@ pub(crate) async fn execute_action(
                 .chars()
                 .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
-            return Err(
-                "Usa testo su una sola riga. Tab e Invio richiedono azioni separate.".into(),
-            );
+            return Err(tr!(
+                "Enter text on one line. Send Tab and Enter as separate actions.",
+                "Usa testo su una sola riga. Tab e Invio richiedono azioni separate."
+            )
+            .into());
         }
         if text.chars().count() > 1000 {
-            return Err("Testo troppo lungo per una sola azione (massimo 1000 caratteri)".into());
+            return Err(tr!(
+                "Text is too long for one action (maximum 1000 characters)",
+                "Testo troppo lungo per una sola azione (massimo 1000 caratteri)"
+            )
+            .into());
         }
         if redact(text, &secrets.extra_for_redaction()) != *text {
-            return Err("Inserimento di credenziali bloccato".into());
+            return Err(tr!(
+                "Credential entry blocked",
+                "Inserimento di credenziali bloccato"
+            )
+            .into());
         }
     }
     let point = match cmd.action {
@@ -251,7 +298,11 @@ pub(crate) async fn execute_action(
     if point.is_some_and(|p| !inside(p))
         || matches!(cmd.action,Action::Drag{x1,y1,..} if !inside((x1,y1)))
     {
-        return Err("Bersaglio esterno all'area catturata".into());
+        return Err(tr!(
+            "Target outside the captured area",
+            "Bersaglio esterno all'area catturata"
+        )
+        .into());
     }
     let target = element.or_else(|| {
         if let Some((x, y)) = point {
@@ -269,14 +320,19 @@ pub(crate) async fn execute_action(
     if let Some(v) = &rule
         && v.decision == Decision::Deny
     {
-        return Err(format!("Azione bloccata. {}", v.reason));
+        return Err(tr_format!(
+            "Action blocked. {}",
+            "Azione bloccata. {}",
+            v.reason
+        ));
     }
     if let Some((x, y)) = point {
         let _ = events.send(BrainEvent::AvatarTarget { x, y });
     }
     if mode == Mode::DryRun {
         gate.note_executed(cmd);
-        return Ok(format!(
+        return Ok(tr_format!(
+            "Dry-Run · {}",
             "Simulazione · {}",
             redact(&cmd.raw, &secrets.extra_for_redaction())
         ));
@@ -289,10 +345,11 @@ pub(crate) async fn execute_action(
     } else if gate.needs_risk_check(cmd, target) {
         let risk = decider::assess_risk(cfg, secrets, cmd, Some(frame), task_text, target).await;
         let label = risk.score.map_or_else(
-            || "non disponibile".to_string(),
-            |s| format!("{:.1}%", s * 100.),
+            || tr!("unavailable", "non disponibile").to_string(),
+            |s| format!("{:.1}%", s * 100.).replace('.', tr!(".", ",")),
         );
-        let _ = events.send(BrainEvent::Log(format!(
+        let _ = events.send(BrainEvent::Log(tr_format!(
+            "Risk {label} · {} ms",
             "Rischio {label} · {} ms",
             risk.latency_ms
         )));
@@ -302,9 +359,23 @@ pub(crate) async fn execute_action(
     };
     let prompt = prompt.or_else(|| {
         if mode != Mode::Drive {
-            Some(("Verifica l'azione in Background".into(), None))
+            Some((
+                tr!(
+                    "Review the Background action",
+                    "Verifica l'azione in Background"
+                )
+                .into(),
+                None,
+            ))
         } else if task_text.trim().is_empty() {
-            Some(("Comando vocale non ancora trascritto".into(), None))
+            Some((
+                tr!(
+                    "Voice command has not yet been transcribed",
+                    "Comando vocale non ancora trascritto"
+                )
+                .into(),
+                None,
+            ))
         } else {
             None
         }
@@ -319,7 +390,9 @@ pub(crate) async fn execute_action(
         [start, end]
     });
     if let Some((reason, score)) = prompt {
-        let _ = events.send(BrainEvent::Log("Conferma richiesta".into()));
+        let _ = events.send(BrainEvent::Log(
+            tr!("Confirmation required", "Conferma richiesta").into(),
+        ));
         let mut preview = cmd.raw.clone();
         if let Some((x, y)) = point {
             preview.push_str(&format!("  →  ({x:.0}, {y:.0}) px"));
@@ -340,7 +413,11 @@ pub(crate) async fn execute_action(
         })
         .await
         {
-            return Err("Azione rifiutata o conferma scaduta. Attività interrotta.".into());
+            return Err(tr!(
+                "Action declined or confirmation timed out. Task stopped.",
+                "Azione rifiutata o conferma scaduta. Attività interrotta."
+            )
+            .into());
         }
     } else {
         if let Some(path) = pointer_path {
@@ -348,7 +425,9 @@ pub(crate) async fn execute_action(
                 .try_with(|prepare| prepare(path))
                 .unwrap_or(Ok(()))?;
         }
-        let _ = events.send(BrainEvent::Log("Drive · automatico".into()));
+        let _ = events.send(BrainEvent::Log(
+            tr!("Drive · automatic", "Drive · automatico").into(),
+        ));
     }
     check_running(kill_flag)?;
     let _ = events.send(BrainEvent::Avatar(AvatarState::Working));
@@ -373,8 +452,18 @@ pub(crate) async fn execute_action(
         }),
     )
     .await
-    .map_err(|_| "Windows non ha risposto all'azione. Verificane l'esito prima di riprovare.")?
-    .map_err(|_| "Errore interno durante l'esecuzione")?;
+    .map_err(|_| {
+        tr!(
+            "Windows did not respond to the action. Check the result before trying again.",
+            "Windows non ha risposto all'azione. Verificane l'esito prima di riprovare."
+        )
+    })?
+    .map_err(|_| {
+        tr!(
+            "Internal error while executing the action",
+            "Errore interno durante l'esecuzione"
+        )
+    })?;
     guard.0 = None;
     let result = result?;
     gate.note_executed(cmd);
@@ -389,12 +478,23 @@ fn risk_prompt(score: Option<f64>, threshold: f64) -> Option<(String, Option<f64
             // and irreversible actions even when the user sets a high threshold.
             (!(s < threshold && s < 0.75)).then(|| {
                 (
-                    "Rischio elevato. Controlla l'effetto dell'azione".into(),
+                    tr!(
+                        "High risk. Check what this action will do",
+                        "Rischio elevato. Controlla l'effetto dell'azione"
+                    )
+                    .into(),
                     Some(s),
                 )
             })
         }
-        _ => Some(("Stima del rischio non disponibile".into(), None)),
+        _ => Some((
+            tr!(
+                "Risk estimate unavailable",
+                "Stima del rischio non disponibile"
+            )
+            .into(),
+            None,
+        )),
     }
 }
 

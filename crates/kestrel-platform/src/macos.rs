@@ -1,6 +1,6 @@
 //! macOS platform backend (compilable secondary target; ScreenCaptureKit/CGEvent/AX hooks).
 
-use kestrel_protocol::{Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary};
+use kestrel_protocol::{Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary, tr};
 
 use crate::{CapturedFrame, PlatformEngine};
 
@@ -34,7 +34,11 @@ impl PlatformEngine for MacosEngine {
         _: u32,
         _: u8,
     ) -> Result<CapturedFrame, String> {
-        Err("macOS native screen capture requires ScreenCaptureKit backend".into())
+        Err(tr!(
+            "Screen capture on macOS requires ScreenCaptureKit.",
+            "L’acquisizione dello schermo su macOS richiede ScreenCaptureKit."
+        )
+        .into())
     }
 
     fn elements(&self, _: Option<&ProcessIdentity>, _: [f64; 4]) -> Vec<UiElement> {
@@ -51,7 +55,11 @@ impl PlatformEngine for MacosEngine {
         if mode.posts_nothing() {
             return Ok("dry-run".into());
         }
-        Err("macOS native input backend requires CGEvent/AX backend".into())
+        Err(tr!(
+            "Mouse and keyboard control on macOS requires CGEvent and Accessibility (AX).",
+            "Il controllo di mouse e tastiera su macOS richiede CGEvent e Accessibilità (AX)."
+        )
+        .into())
     }
 
     fn release_all(&self) {}

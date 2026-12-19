@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use fancy_regex::Regex as Fancy;
 use kestrel_protocol::keys::{CHORD_MODIFIERS, FOCUS_KEYS, MODIFIER_KEYS, SAFE_KEYS, unside};
-use kestrel_protocol::{Action, Command, Platform, UiElement};
+use kestrel_protocol::{Action, Command, Platform, UiElement, tr, tr_format};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -255,8 +255,9 @@ impl SafetyGate {
                 {
                     return None;
                 }
-                return Some(Verdict::confirm(format!(
-                    "opens external target {target:?}"
+                return Some(Verdict::confirm(tr_format!(
+                    "Opens the external target {target:?}",
+                    "Apre la destinazione esterna {target:?}"
                 )));
             }
             Action::Type { text } | Action::ElType { text, .. } => {
@@ -269,11 +270,15 @@ impl SafetyGate {
                         return Some(v);
                     }
                     if self.typed_overflow {
-                        return Some(Verdict::confirm(
-                            "typed line exceeds cap (too long to inspect)",
-                        ));
+                        return Some(Verdict::confirm(tr!(
+                            "The line is too long to check in full",
+                            "La riga è troppo lunga per essere controllata per intero"
+                        )));
                     }
-                    return Some(Verdict::confirm("multiline text presses Return"));
+                    return Some(Verdict::confirm(tr!(
+                        "Multiline text includes the Enter key",
+                        "Il testo su più righe include la pressione del tasto Invio"
+                    )));
                 }
                 if self
                     .held
@@ -299,9 +304,10 @@ impl SafetyGate {
                         return Some(v);
                     }
                     if self.typed_overflow {
-                        return Some(Verdict::confirm(
-                            "typed line exceeds cap (too long to inspect)",
-                        ));
+                        return Some(Verdict::confirm(tr!(
+                            "The line is too long to check in full",
+                            "La riga è troppo lunga per essere controllata per intero"
+                        )));
                     }
                 }
                 if let Some(v) = self.check_combo(&down) {
@@ -324,18 +330,21 @@ impl SafetyGate {
         if let Some(el) = target_el {
             let r = rules();
             if r.risky_words.is_match(&el.name) || r.sensitive_fields.is_match(&el.name) {
-                return Some(Verdict::confirm(format!(
-                    "target is {} {:?}",
-                    el.role, el.name
+                return Some(Verdict::confirm(tr_format!(
+                    "Review the control named {:?}",
+                    "Verifica il controllo denominato {:?}",
+                    el.name
                 )));
             }
             if let Some(dlg) = &el.dialog
                 && r.risky_words.is_match(dlg)
                 && !r.backs_out.is_match(&el.name)
             {
-                return Some(Verdict::confirm(format!(
-                    "target {:?} inside dialog {:?}",
-                    el.name, dlg
+                return Some(Verdict::confirm(tr_format!(
+                    "Targets {:?} in the {:?} dialog",
+                    "Agisce su {:?} nella finestra di dialogo {:?}",
+                    el.name,
+                    dlg
                 )));
             }
         }
@@ -346,22 +355,37 @@ impl SafetyGate {
         let r = rules();
         for variant in normalize_text_variants(text) {
             if r.unix_deny.is_match(&variant).unwrap_or(true) {
-                return Some(Verdict::deny("dangerous shell command"));
+                return Some(Verdict::deny(tr!(
+                    "Dangerous shell command",
+                    "Comando della shell pericoloso"
+                )));
             }
             if self.platform == Platform::Windows
                 && (r.windows_deny.is_match(&variant).unwrap_or(true)
                     || r.windows_lolbins.is_match(&variant).unwrap_or(true))
             {
-                return Some(Verdict::deny("dangerous Windows shell/LOLBin command"));
+                return Some(Verdict::deny(tr!(
+                    "Dangerous Windows shell command or system tool invocation",
+                    "Comando pericoloso della shell o di un’utilità di sistema di Windows"
+                )));
             }
             if r.agent_launch.is_match(&variant).unwrap_or(true) {
                 if r.agent_checks_off.is_match(&variant) {
-                    return Some(Verdict::deny("starts another agent with checks disabled"));
+                    return Some(Verdict::deny(tr!(
+                        "Starts another agent with safety checks disabled",
+                        "Avvia un altro agente con i controlli di sicurezza disattivati"
+                    )));
                 }
-                return Some(Verdict::confirm("starts another Kestrel/Freefall agent"));
+                return Some(Verdict::confirm(tr!(
+                    "Starts another Kestrel or Freefall agent",
+                    "Avvia un altro agente Kestrel o Freefall"
+                )));
             }
             if self.platform == Platform::Windows && r.windows_defender_ask.is_match(&variant) {
-                return Some(Verdict::confirm("changes Microsoft Defender protection"));
+                return Some(Verdict::confirm(tr!(
+                    "Changes Microsoft Defender protection",
+                    "Modifica la protezione di Microsoft Defender"
+                )));
             }
         }
         None
@@ -370,7 +394,10 @@ impl SafetyGate {
     fn check_combo(&self, keys: &BTreeSet<String>) -> Option<Verdict> {
         let combo = keys.iter().cloned().collect::<Vec<_>>().join("+");
         if CONFIRM_DELETE_COMBOS.iter().any(|c| subset(c, keys)) {
-            return Some(Verdict::confirm(format!("deletes: {combo}")));
+            return Some(Verdict::confirm(tr_format!(
+                "{combo} can delete items",
+                "{combo} può eliminare elementi"
+            )));
         }
         let close = if self.platform == Platform::Macos {
             CLOSE_COMBOS_MAC
@@ -378,7 +405,10 @@ impl SafetyGate {
             CLOSE_COMBOS_PC
         };
         if close.iter().any(|c| subset(c, keys)) {
-            return Some(Verdict::confirm(format!("quits or closes: {combo}")));
+            return Some(Verdict::confirm(tr_format!(
+                "{combo} can close a tab, window or app",
+                "{combo} può chiudere una scheda, una finestra o un’app"
+            )));
         }
         let send = if self.platform == Platform::Macos {
             SEND_COMBOS_MAC
@@ -386,13 +416,17 @@ impl SafetyGate {
             SEND_COMBOS_PC
         };
         if send.iter().any(|c| subset(c, keys)) {
-            return Some(Verdict::confirm(format!("sends: {combo}")));
+            return Some(Verdict::confirm(tr_format!(
+                "{combo} can send content",
+                "{combo} può inviare contenuti"
+            )));
         }
         if self.platform == Platform::Windows
             && WINDOWS_SYSTEM_COMBOS.iter().any(|c| subset(c, keys))
         {
-            return Some(Verdict::confirm(format!(
-                "opens Windows system dialog or locks PC: {combo}"
+            return Some(Verdict::confirm(tr_format!(
+                "{combo} can open a Windows system dialog or lock the PC",
+                "{combo} può aprire una finestra di sistema di Windows o bloccare il PC"
             )));
         }
         None
@@ -520,7 +554,31 @@ impl SafetyGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kestrel_protocol::Language;
     use kestrel_protocol::parser::parse_line;
+
+    #[test]
+    fn language_changes_the_reason_but_preserves_the_decision_and_target() {
+        let gate = SafetyGate::new(Platform::Windows, 0.6, false);
+        let command = parse_line("open https://example.test/Archivio", true)
+            .unwrap()
+            .unwrap();
+        let initial = Language::current();
+        let [english, italian] = [Language::English, Language::Italian].map(|language| {
+            language.activate();
+            gate.check_rules(&command, None)
+        });
+        initial.activate();
+        let english = english.unwrap();
+        let italian = italian.unwrap();
+        assert_eq!(english.decision, Decision::Confirm);
+        assert_eq!(english.decision, italian.decision);
+        assert!(english.reason.starts_with("Opens the external target"));
+        assert!(italian.reason.starts_with("Apre la destinazione esterna"));
+        for reason in [english.reason, italian.reason] {
+            assert!(reason.contains("https://example.test/Archivio"));
+        }
+    }
 
     #[test]
     fn unicode_line_history_is_bounded_at_a_character_boundary() {

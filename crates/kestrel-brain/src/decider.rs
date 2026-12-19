@@ -9,6 +9,7 @@ use crate::providers::{gemini, routing, transport};
 use base64::Engine;
 use kestrel_platform::CapturedFrame;
 use kestrel_protocol::{Command, UiElement};
+use kestrel_protocol::{tr, tr_format};
 use kestrel_safety::redact::redact;
 use serde_json::{Value, json};
 
@@ -92,8 +93,9 @@ pub async fn assess_risk(
     // Never replace a failed remote assessment with the low-risk heuristic.
     RiskAssessment {
         score: None,
-        backend: format!(
-            "decider unavailable ({})",
+        backend: tr_format!(
+            "Risk assessment unavailable ({})",
+            "Valutazione del rischio non disponibile ({})",
             redact(&last_err, &secrets.extra_for_redaction())
         ),
         latency_ms: t0.elapsed().as_millis() as u64,
@@ -136,7 +138,8 @@ async fn call_gemini_decision(
     });
     let answer =
         transport::routed_json(req.json(&body), routing::Route::new("decision", model)).await?;
-    parse_decision_score(&answer).ok_or_else(|| "Stima del rischio non valida".into())
+    parse_decision_score(&answer)
+        .ok_or_else(|| tr!("Invalid risk estimate", "Stima del rischio non valida").into())
 }
 
 fn parse_decision_score(body: &Value) -> Option<f64> {

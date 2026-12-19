@@ -48,10 +48,15 @@ impl Active {
     fn answer(&mut self, id: &str, approved: bool) -> Result<(), String> {
         if self.kill.load(Ordering::SeqCst) || self.prompt.as_ref().is_none_or(|(key, _)| key != id)
         {
-            return Err("Conferma non più valida".into());
+            return Err(tr!(
+                "This confirmation is no longer valid",
+                "Conferma non più valida"
+            )
+            .into());
         }
         let (_, tx) = self.prompt.take().unwrap();
-        tx.send(approved).map_err(|_| "Conferma scaduta".into())
+        tx.send(approved)
+            .map_err(|_| tr!("Confirmation expired", "Conferma scaduta").into())
     }
 }
 
@@ -109,7 +114,7 @@ pub(super) fn respond_confirm(state: App<'_>, id: String, approved: bool) -> Res
     let mut s = state.session.lock().unwrap();
     s.active
         .as_mut()
-        .ok_or("Attività terminata")?
+        .ok_or(tr!("Task ended", "Attività terminata"))?
         .answer(&id, approved)
 }
 
@@ -139,7 +144,14 @@ pub(super) fn takeover(app: &AppHandle, state: &Shared) {
     };
     if driving {
         stop(app, state);
-        let _ = app.emit_to("hud", "kestrel:say", "Controllo ripreso dall'utente");
+        let _ = app.emit_to(
+            "hud",
+            "kestrel:say",
+            tr!(
+                "You have taken back control",
+                "Controllo ripreso dall'utente"
+            ),
+        );
     }
 }
 
@@ -147,7 +159,11 @@ pub(super) fn takeover(app: &AppHandle, state: &Shared) {
 pub(super) fn submit_text(app: AppHandle, state: App<'_>, text: String) -> Result<(), String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 16_384 {
-        return Err("Inserisci una richiesta di massimo 16 KB.".into());
+        return Err(tr!(
+            "Enter a request of up to 16 KB.",
+            "Inserisci una richiesta di massimo 16 KB."
+        )
+        .into());
     }
     if let Some(tx) = state
         .session
@@ -157,9 +173,13 @@ pub(super) fn submit_text(app: AppHandle, state: App<'_>, text: String) -> Resul
         .as_ref()
         .and_then(|a| a.live_text.as_ref())
     {
-        return tx
-            .try_send(text.into())
-            .map_err(|_| "Sessione Live chiusa o occupata".into());
+        return tx.try_send(text.into()).map_err(|_| {
+            tr!(
+                "The Live session is closed or busy",
+                "Sessione Live chiusa o occupata"
+            )
+            .into()
+        });
     }
     launch(&app, &state, Input::Text(text.into()))
 }
@@ -234,9 +254,9 @@ async fn check_device<T>(
     let _ = app.emit("kestrel:busy", true);
     tokio::select! {
         biased;
-        _ = &mut cancel => Err("Prova interrotta".into()),
+        _ = &mut cancel => Err(tr!("Test stopped", "Prova interrotta").into()),
         result = tokio::time::timeout(Duration::from_secs(9),check) =>
-            result.map_err(|_|"Il dispositivo non risponde".to_string())?,
+            result.map_err(|_|tr!("The device is not responding", "Il dispositivo non risponde").to_string())?,
     }
 }
 
@@ -264,7 +284,7 @@ pub(super) async fn test_microphone(
                 .clone()
         });
         if device.len() > 1024 || device.chars().any(char::is_control) {
-            return Err("Microfono non valido".into());
+            return Err(tr!("Invalid microphone", "Microfono non valido").into());
         }
         state.audio.start_mic(&device, pcm_tx, level_tx)?;
         let deadline = tokio::time::sleep(Duration::from_secs(3));
@@ -283,7 +303,7 @@ pub(super) async fn test_microphone(
                     window_peak = 0;
                 }
                 data = pcm.recv() => {
-                    let chunk = data.ok_or("Microfono disconnesso")?;
+                    let chunk = data.ok_or(tr!("Microphone disconnected", "Microfono disconnesso"))?;
                     count += chunk.len();
                     window_peak = window_peak.max(chunk.into_iter().map(i16::unsigned_abs).max().unwrap_or_default());
                     peak = peak.max(window_peak);
@@ -291,7 +311,11 @@ pub(super) async fn test_microphone(
             }
         }
         if count < 16000 {
-            return Err("Audio insufficiente. Verifica il microfono selezionato.".into());
+            return Err(tr!(
+                "Insufficient audio. Check the selected microphone.",
+                "Audio insufficiente. Verifica il microfono selezionato."
+            )
+            .into());
         }
         Ok(f32::from(peak) / 32768.)
     };
@@ -328,13 +352,18 @@ fn launch(app: &AppHandle, state: &Shared, input: Input) -> Result<(), String> {
         return Err(message.clone());
     }
     if !state.capture_protected.load(Ordering::Acquire) {
-        return Err(
+        return Err(tr!(
+            "Windows did not exclude Kestrel windows from capture. Close and restart the app.",
             "Windows non ha escluso le finestre di Kestrel dalla cattura. Chiudi e riavvia l'app."
-                .into(),
-        );
+        )
+        .into());
     }
     if !s.mode.posts_nothing() && !state.monitor_available.load(Ordering::Acquire) {
-        return Err("Arresto di emergenza non disponibile".into());
+        return Err(tr!(
+            "Emergency stop unavailable",
+            "Arresto di emergenza non disponibile"
+        )
+        .into());
     }
     s.config.validate()?;
     if !matches!(input, Input::Live) {
@@ -384,7 +413,13 @@ fn launch(app: &AppHandle, state: &Shared, input: Input) -> Result<(), String> {
         let result = AssertUnwindSafe(run.process(work, cancel))
             .catch_unwind()
             .await
-            .unwrap_or_else(|_| Err("Errore interno. Attività interrotta.".into()));
+            .unwrap_or_else(|_| {
+                Err(tr!(
+                    "Internal error. Task stopped.",
+                    "Errore interno. Attività interrotta."
+                )
+                .into())
+            });
         run.finish(result);
     });
     Ok(())
@@ -395,7 +430,11 @@ impl Run {
         let (pcm_tx, mut pcm) = mpsc::channel(128);
         let (lvl_tx, mut levels) = mpsc::channel(8);
         if end.try_recv().is_ok() {
-            return Err("Tieni premuto il microfono per parlare.".into());
+            return Err(tr!(
+                "Hold the microphone button to speak.",
+                "Tieni premuto il microfono per parlare."
+            )
+            .into());
         }
         self.state
             .audio
@@ -411,10 +450,10 @@ impl Run {
             tokio::select! {
                 biased;
                 _ = &mut end => break,
-                _ = &mut limit => return Err("Registrazione interrotta dopo 60 secondi.".into()),
+                _ = &mut limit => return Err(tr!("Recording stopped after 60 seconds.", "Registrazione interrotta dopo 60 secondi.").into()),
                 chunk = pcm.recv() => {
-                    let chunk = chunk.ok_or("Microfono disconnesso")?;
-                    if samples.len()+chunk.len() > 16_000*60 { return Err("Registrazione troppo lunga.".into()); }
+                    let chunk = chunk.ok_or(tr!("Microphone disconnected", "Microfono disconnesso"))?;
+                    if samples.len()+chunk.len() > 16_000*60 { return Err(tr!("Recording too long.", "Registrazione troppo lunga.").into()); }
                     samples.extend(chunk);
                 }
                 Some(level) = levels.recv() => { let _ = self.app.emit_to("overlay","kestrel:mic-level",level); }
@@ -423,10 +462,14 @@ impl Run {
         self.state.audio.stop_mic();
         let _ = self.app.emit("kestrel:ptt", false);
         if samples.len() < 1600 {
-            return Err("Tieni premuto il microfono per parlare.".into());
+            return Err(tr!(
+                "Hold the microphone button to speak.",
+                "Tieni premuto il microfono per parlare."
+            )
+            .into());
         }
         if samples.iter().all(|&s| s == 0) {
-            return Err("Il microfono invia solo silenzio. In Modelli e voce scegli un ingresso, provalo e salva la scelta.".into());
+            return Err(tr!("The microphone is silent. Choose an input in Models and voice, test it and save your selection.", "Il microfono invia solo silenzio. In Modelli e voce scegli un ingresso, provalo e salva la scelta.").into());
         }
         let _ = self.app.emit("kestrel:avatar-state", AvatarState::Thinking);
         let text = stt::transcribe_pcm16(&self.cfg, &self.keys, &samples).await?;
@@ -484,8 +527,8 @@ impl Run {
     async fn process(&self, work: Work, mut cancel: oneshot::Receiver<()>) -> Result<(), String> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let channel = match &work {
-            Work::Text(_) => "Testo",
-            Work::Voice(_) => "Microfono",
+            Work::Text(_) => tr!("Text", "Testo"),
+            Work::Voice(_) => tr!("Microphone", "Microfono"),
             Work::Live(_) => "Live",
         };
         self.forward(BrainEvent::Log(format!(
@@ -497,9 +540,14 @@ impl Run {
             move |path| {
                 let hud = app
                     .get_webview_window("hud")
-                    .ok_or("Barra non disponibile")?;
-                desktop::prepare_confirmation(&hud, path)
-                    .map_err(|_| "Impossibile liberare il bersaglio".into())
+                    .ok_or(tr!("Bar unavailable", "Barra non disponibile"))?;
+                desktop::prepare_confirmation(&hud, path).map_err(|_| {
+                    tr!(
+                        "Could not move the bar away from the target",
+                        "Impossibile liberare il bersaglio"
+                    )
+                    .into()
+                })
             },
             providers::routing::scope(tx.clone(), self.work(work, tx)),
         );
@@ -554,8 +602,13 @@ impl Run {
             if self.cfg.clear_clipboard_on_exit
                 && let Err(e) = self.state.engine.clear_clipboard()
             {
-                self.state
-                    .log(app, format!("Pulizia appunti non riuscita · {e}"));
+                self.state.log(
+                    app,
+                    tr_format!(
+                        "Could not clear the clipboard · {e}",
+                        "Pulizia appunti non riuscita · {e}"
+                    ),
+                );
             }
         }
         // Keep ownership through cleanup so a stale worker can never clear

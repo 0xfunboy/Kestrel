@@ -1,5 +1,6 @@
 //! Outbound URL, SSRF, local-only egress, and safe link/open-target validation.
 
+use kestrel_protocol::{tr, tr_format};
 use std::net::IpAddr;
 
 use url::Url;
@@ -30,20 +31,34 @@ pub fn check_egress_url(
         .chars()
         .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
     {
-        return Err("URL del servizio non valido".into());
+        return Err(tr!("Invalid service URL", "URL del servizio non valido").into());
     }
-    let url = Url::parse(raw).map_err(|_| "invalid outbound URL")?;
+    let url =
+        Url::parse(raw).map_err(|_| tr!("Invalid outbound URL", "URL in uscita non valido"))?;
     let scheme = url.scheme();
     if !matches!(scheme, "http" | "https" | "ws" | "wss") {
-        return Err(format!("refused URL scheme {scheme:?}"));
+        return Err(tr_format!(
+            "URL scheme {scheme:?} is blocked",
+            "Lo schema URL {scheme:?} è bloccato"
+        ));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("Non inserire credenziali nell’URL del servizio".into());
+        return Err(tr!(
+            "Keep credentials out of the service URL",
+            "Non inserire credenziali nell’URL del servizio"
+        )
+        .into());
     }
-    let host = url.host_str().ok_or("outbound URL missing host")?;
+    let host = url.host_str().ok_or(tr!(
+        "The outbound URL has no host",
+        "Manca l’host nell’URL in uscita"
+    ))?;
     let loop_host = is_loopback_host(host);
     if !loop_host && matches!(scheme, "http" | "ws") {
-        return Err(format!("Usa HTTPS per l’host remoto {host:?}"));
+        return Err(tr_format!(
+            "Use HTTPS for the remote host {host:?}",
+            "Usa HTTPS per l’host remoto {host:?}"
+        ));
     }
     let clean = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = clean.parse::<IpAddr>() {
@@ -57,13 +72,15 @@ pub fn check_egress_url(
             }
         };
         if bad {
-            return Err(format!(
-                "refused outbound IP {ip} (link-local, unspecified or multicast)"
+            return Err(tr_format!(
+                "Connection to {ip} blocked (link-local, unspecified, broadcast or multicast address)",
+                "Connessione a {ip} bloccata (indirizzo link-local, non specificato, broadcast o multicast)"
             ));
         }
     }
     if !loop_host && !allow_cloud {
-        return Err(format!(
+        return Err(tr_format!(
+            "Cloud access is disabled. To use {host:?}, enable cloud access in settings.",
             "Cloud disattivato. Per usare {host:?} abilita il cloud nelle impostazioni."
         ));
     }
@@ -73,7 +90,8 @@ pub fn check_egress_url(
     {
         let hl = host.trim_end_matches('.').to_ascii_lowercase();
         if !allowed.iter().any(|a| a.trim().to_ascii_lowercase() == hl) {
-            return Err(format!(
+            return Err(tr_format!(
+                "The host {host:?} is missing from the list of allowed hosts",
                 "Host {host:?} assente dall’elenco degli host consentiti"
             ));
         }
@@ -98,22 +116,40 @@ pub fn system_app(target: &str) -> Option<&'static str> {
 pub fn check_open_target(target: &str) -> Result<(), String> {
     let t = target.trim();
     if t.is_empty() || t.len() > 2048 {
-        return Err("open target is empty or too long".into());
+        return Err(tr!(
+            "The target for open is empty or too long",
+            "La destinazione di open è vuota o troppo lunga"
+        )
+        .into());
     }
     if t.chars().any(|c| c.is_control()) {
-        return Err("open target contains control characters".into());
+        return Err(tr!(
+            "The target for open contains control characters",
+            "La destinazione di open contiene caratteri di controllo"
+        )
+        .into());
     }
     if t.starts_with(r"\\") || t.starts_with("//") {
-        return Err("UNC network paths are refused in open".into());
+        return Err(tr!(
+            "The open command blocks UNC network paths",
+            "Il comando open blocca i percorsi di rete UNC"
+        )
+        .into());
     }
     if t.contains("..") {
-        return Err("path traversal is refused in open".into());
+        return Err(tr!(
+            "The open command blocks paths containing two consecutive dots",
+            "Il comando open blocca i percorsi con due punti consecutivi"
+        )
+        .into());
     }
     if t.contains("://") || t.contains(':') {
-        let url = Url::parse(t).map_err(|e| format!("invalid URL in open: {e}"))?;
+        let url = Url::parse(t)
+            .map_err(|e| tr_format!("Invalid URL in open ({e})", "URL non valido in open ({e})"))?;
         if !matches!(url.scheme(), "http" | "https") {
-            return Err(format!(
-                "refused URI scheme {:?} in open (only http/https allowed)",
+            return Err(tr_format!(
+                "The open command blocks the {:?} scheme. Use HTTP or HTTPS.",
+                "Il comando open blocca lo schema {:?}. Usa HTTP o HTTPS.",
                 url.scheme()
             ));
         }
@@ -125,7 +161,10 @@ pub fn check_open_target(target: &str) -> Result<(), String> {
         .chars()
         .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-'))
     {
-        return Err(format!("unsafe app name {t:?} in open"));
+        return Err(tr_format!(
+            "The open command blocked the unsafe app name {t:?}",
+            "Il comando open ha bloccato il nome di app non sicuro {t:?}"
+        ));
     }
     Ok(())
 }

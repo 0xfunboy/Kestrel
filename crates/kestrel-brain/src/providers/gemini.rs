@@ -1,4 +1,5 @@
 //! Gemini and GemRouter catalog, planner, grounding and Computer Use.
+use kestrel_protocol::tr;
 use std::time::Instant;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -10,12 +11,16 @@ use serde_json::{Value, json};
 use super::{PlanResponse, TurnMessage, routing, transport};
 use crate::config::{KestrelConfig, KestrelSecrets, gemini_model};
 
-use super::BLOCKED;
+use super::blocked_message;
 
 pub(crate) fn validate(cfg: &KestrelConfig, secrets: &KestrelSecrets) -> Result<(), String> {
     transport::validate(cfg, &cfg.gemini_base_url)?;
     if secrets.gemini_api_key.is_empty() {
-        return Err("Configura la chiave Gemini o importa il profilo GemRouter".into());
+        return Err(tr!(
+            "Set a Gemini API key or import the GemRouter profile",
+            "Configura la chiave Gemini o importa il profilo GemRouter"
+        )
+        .into());
     }
     Ok(())
 }
@@ -29,7 +34,7 @@ pub(crate) fn request(
 ) -> Result<RequestBuilder, String> {
     validate(cfg, secrets)?;
     let mut key = reqwest::header::HeaderValue::from_str(&secrets.gemini_api_key)
-        .map_err(|_| "Chiave Gemini non valida")?;
+        .map_err(|_| tr!("Invalid Gemini API key", "Chiave Gemini non valida"))?;
     key.set_sensitive(true);
     Ok(
         transport::request(cfg, &cfg.gemini_base_url, endpoint, method, seconds)?
@@ -48,19 +53,22 @@ pub async fn test_catalog(
 fn candidate(data: &Value) -> Result<&Value, String> {
     routing::check_refusal(data)?;
     if data.get("error").is_some() {
-        return Err("Errore nella risposta Gemini".into());
+        return Err(tr!("Gemini returned an error", "Errore nella risposta Gemini").into());
     }
-    let cand = data
-        .pointer("/candidates/0")
-        .ok_or("Risposta Gemini senza candidati")?;
+    let cand = data.pointer("/candidates/0").ok_or(tr!(
+        "Gemini returned no candidates",
+        "Risposta Gemini senza candidati"
+    ))?;
     if let Some(reason) = cand
         .get("finishReason")
         .or_else(|| cand.get("finish_reason"))
     {
         match reason.as_str() {
             Some("STOP") => {}
-            Some("MAX_TOKENS") => return Err("Risposta Gemini troncata".into()),
-            _ => return Err(BLOCKED.into()),
+            Some("MAX_TOKENS") => {
+                return Err(tr!("Gemini response truncated", "Risposta Gemini troncata").into());
+            }
+            _ => return Err(blocked_message().into()),
         }
     }
     Ok(cand)
@@ -83,7 +91,7 @@ fn visible_parts(cand: &Value) -> impl Iterator<Item = &Value> {
 pub(super) fn completed_text(data: &Value) -> Result<String, String> {
     let cand = candidate(data)?;
     if !completed(cand) {
-        return Err("Risposta Gemini incompleta".into());
+        return Err(tr!("Incomplete Gemini response", "Risposta Gemini incompleta").into());
     }
     Ok(visible_parts(cand)
         .filter_map(|p| p.get("text")?.as_str())
@@ -93,7 +101,12 @@ pub(super) fn completed_text(data: &Value) -> Result<String, String> {
 /// Buffer the bounded body until the terminal finish reason. HTTP can split
 /// UTF-8 anywhere, and no partial command may reach the executor.
 fn decode_stream(bytes: &[u8], route: routing::Route<'_>) -> Result<String, String> {
-    let body = std::str::from_utf8(bytes).map_err(|_| "Risposta Gemini non UTF-8")?;
+    let body = std::str::from_utf8(bytes).map_err(|_| {
+        tr!(
+            "Gemini response is not valid UTF-8",
+            "Risposta Gemini non UTF-8"
+        )
+    })?;
     // Some gateways return an ordinary JSON error even for an SSE endpoint.
     if body.trim_start().starts_with('{')
         && let Ok(data) = serde_json::from_slice(bytes)
@@ -110,7 +123,8 @@ fn decode_stream(bytes: &[u8], route: routing::Route<'_>) -> Result<String, Stri
         if line.is_empty() || line == "[DONE]" {
             continue;
         }
-        let event: Value = serde_json::from_str(line).map_err(|_| "Evento SSE non valido")?;
+        let event: Value = serde_json::from_str(line)
+            .map_err(|_| tr!("Invalid SSE event", "Evento SSE non valido"))?;
         route.verify_payload(&event)?;
         if event.get("candidates").is_none()
             && event.get("usageMetadata").is_some()
@@ -122,7 +136,11 @@ fn decode_stream(bytes: &[u8], route: routing::Route<'_>) -> Result<String, Stri
         }
         let cand = candidate(&event)?;
         if done {
-            return Err("Dati inattesi dopo la fine del turno Gemini".into());
+            return Err(tr!(
+                "Unexpected data after the end of the Gemini turn",
+                "Dati inattesi dopo la fine del turno Gemini"
+            )
+            .into());
         }
         for part in visible_parts(cand) {
             if let Some(text) = part.get("text").and_then(Value::as_str) {
@@ -132,7 +150,7 @@ fn decode_stream(bytes: &[u8], route: routing::Route<'_>) -> Result<String, Stri
         done = completed(cand);
     }
     if !done {
-        return Err("Flusso Gemini interrotto".into());
+        return Err(tr!("Gemini stream interrupted", "Flusso Gemini interrotto").into());
     }
     Ok(output)
 }
@@ -226,8 +244,12 @@ async fn plan(
         break (result?, route);
     };
     let (text, vendor) = if cu {
-        let data =
-            serde_json::from_slice(&bytes).map_err(|_| "Risposta Computer Use non valida")?;
+        let data = serde_json::from_slice(&bytes).map_err(|_| {
+            tr!(
+                "Invalid Computer Use response",
+                "Risposta Computer Use non valida"
+            )
+        })?;
         route.verify_payload(&data)?;
         (decode_cu(&data)?, "gemini-computer-use")
     } else {
@@ -286,7 +308,11 @@ pub async fn computer_use_turn(
 fn decode_cu(data: &Value) -> Result<String, String> {
     let cand = candidate(data)?;
     if !completed(cand) {
-        return Err("Risposta Computer Use incompleta".into());
+        return Err(tr!(
+            "Incomplete Computer Use response",
+            "Risposta Computer Use incompleta"
+        )
+        .into());
     }
     let mut lines = Vec::new();
     for fc in visible_parts(cand).filter_map(|part| {
@@ -300,15 +326,17 @@ fn decode_cu(data: &Value) -> Result<String, String> {
             && safety["decision"] != "allowed"
             && safety["decision"] != "allow"
         {
-            return Err(BLOCKED.into());
+            return Err(blocked_message().into());
         }
-        let text =
-            translate_cu_call(fc).ok_or("Comando Computer Use non supportato o non valido")?;
+        let text = translate_cu_call(fc).ok_or(tr!(
+            "Unsupported or invalid Computer Use command",
+            "Comando Computer Use non supportato o non valido"
+        ))?;
         for line in text.lines() {
-            parse_line(line, cfg!(windows))
-                .ok()
-                .flatten()
-                .ok_or("Comando Computer Use non valido")?;
+            parse_line(line, cfg!(windows)).ok().flatten().ok_or(tr!(
+                "Invalid Computer Use command",
+                "Comando Computer Use non valido"
+            ))?;
         }
         lines.push(text);
     }
@@ -463,7 +491,11 @@ pub async fn ground_point(
             frame.region,
         ));
     }
-    Err("Controllo non individuato con precisione".into())
+    Err(tr!(
+        "Could not locate the control precisely",
+        "Controllo non individuato con precisione"
+    )
+    .into())
 }
 
 #[cfg(test)]
@@ -499,7 +531,7 @@ mod tests {
         }
         let blocked = json!({"name":"click_at","args":{"x":200,"y":300,"safety_decision":{"decision":"require_confirmation"}}});
         let data = json!({"candidates":[{"content":{"parts":[{"functionCall":blocked}]},"finishReason":"STOP"}]});
-        assert_eq!(decode_cu(&data).unwrap_err(), BLOCKED);
+        assert_eq!(decode_cu(&data).unwrap_err(), blocked_message());
         assert_eq!(
             translate_cu_call(&json!({"name":"double_click","args":{"x":123,"y":456}})).as_deref(),
             Some("double 123 456")

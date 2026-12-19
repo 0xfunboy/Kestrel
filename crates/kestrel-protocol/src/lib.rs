@@ -2,7 +2,9 @@
 //! platform backends, Rust AI brain, and Tauri v2 UI).
 
 pub mod keys;
+mod language;
 pub mod parser;
+pub use language::Language;
 
 use serde::{Deserialize, Serialize};
 

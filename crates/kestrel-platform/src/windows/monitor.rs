@@ -1,6 +1,7 @@
 //! Low-level hooks run on a dedicated message-loop thread. Only this thread
 //! owns the broadcast sender, so a failed loop is observable by the app.
 
+use kestrel_protocol::{tr, tr_format};
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -192,14 +193,20 @@ pub fn start_hooks(kill: Arc<AtomicBool>) -> Result<broadcast::Receiver<MonitorE
             let module = match GetModuleHandleW(None) {
                 Ok(handle) => Some(handle.into()),
                 Err(e) => {
-                    let _ = ready.send(Err(format!("cannot resolve hook module: {e}")));
+                    let _ = ready.send(Err(tr_format!(
+                        "Cannot locate the input monitoring module ({e})",
+                        "Impossibile trovare il modulo di monitoraggio degli input ({e})"
+                    )));
                     return;
                 }
             };
             let kb = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), module, 0) {
                 Ok(h) => h,
                 Err(e) => {
-                    let _ = ready.send(Err(format!("cannot install emergency key hook: {e}")));
+                    let _ = ready.send(Err(tr_format!(
+                        "Cannot enable the emergency stop shortcut ({e})",
+                        "Impossibile attivare la scorciatoia di arresto di emergenza ({e})"
+                    )));
                     return;
                 }
             };
@@ -207,7 +214,10 @@ pub fn start_hooks(kill: Arc<AtomicBool>) -> Result<broadcast::Receiver<MonitorE
                 Ok(h) => h,
                 Err(e) => {
                     let _ = UnhookWindowsHookEx(kb);
-                    let _ = ready.send(Err(format!("cannot install takeover hook: {e}")));
+                    let _ = ready.send(Err(tr_format!(
+                        "Cannot monitor mouse input for manual takeover ({e})",
+                        "Impossibile rilevare quando riprendi il controllo del mouse ({e})"
+                    )));
                     return;
                 }
             };
@@ -221,7 +231,11 @@ pub fn start_hooks(kill: Arc<AtomicBool>) -> Result<broadcast::Receiver<MonitorE
                 WINEVENT_SKIPOWNPROCESS,
             );
             if fg.is_invalid() {
-                let _ = ready.send(Err("cannot monitor foreground changes".into()));
+                let _ = ready.send(Err(tr!(
+                    "Cannot monitor changes to the active window.",
+                    "Impossibile rilevare i cambi della finestra attiva."
+                )
+                .into()));
             } else if ready.send(Ok(())).is_ok() {
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -236,10 +250,18 @@ pub fn start_hooks(kill: Arc<AtomicBool>) -> Result<broadcast::Receiver<MonitorE
             let _ = UnhookWindowsHookEx(ms);
             let _ = UnhookWindowsHookEx(kb);
         })
-        .map_err(|e| format!("failed to spawn hook thread: {e}"))?;
-    status
-        .recv_timeout(Duration::from_secs(3))
-        .map_err(|_| "hook startup timed out")??;
+        .map_err(|e| {
+            tr_format!(
+                "Cannot start the input monitor ({e})",
+                "Impossibile avviare il monitoraggio degli input ({e})"
+            )
+        })?;
+    status.recv_timeout(Duration::from_secs(3)).map_err(|_| {
+        tr!(
+            "The input monitor did not start in time.",
+            "Il monitoraggio degli input non si è avviato in tempo."
+        )
+    })??;
     Ok(rx)
 }
 

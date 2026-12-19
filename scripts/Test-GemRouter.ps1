@@ -1,22 +1,23 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Esegue i test remoti di Kestrel usando la quota del profilo GemRouter.
+Runs Kestrel's remote tests using the GemRouter profile's quota.
 .DESCRIPTION
-L'esecuzione di questo script autorizza le richieste a GemRouter per questa prova.
-Le immagini, le azioni sul desktop simulato e la voce sono sintetiche.
-Non acquisisce schermo o microfono e non invia comandi a Windows.
-È necessaria una voce italiana di Windows. Rust legge il profilo GemRouter
-dalla cartella %USERPROFILE%\.config\freefall-gemrouter.
+Running this script authorizes requests to GemRouter for this test run.
+The tests use synthetic images, simulated desktop actions and synthesized
+speech. They do not capture the screen, record the microphone or send
+desktop commands to Windows. An Italian Windows voice is required.
+The Rust tests read the GemRouter profile from
+%USERPROFILE%\.config\freefall-gemrouter.
 #>
 [CmdletBinding()]
 param()
 
 if (-not $IsWindows) {
-    throw 'Questi test richiedono Windows con sintesi vocale italiana.'
+    throw 'These tests require Windows with Italian speech synthesis.'
 }
 if ($MyInvocation.InvocationName -eq '.') {
-    throw 'Esegui direttamente lo script per autorizzare i test remoti.'
+    throw 'Run this script directly to authorize the remote tests.'
 }
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -32,14 +33,14 @@ function New-KestrelSyntheticSpeech {
             0, [cultureinfo]::GetCultureInfo('it-IT')
         )
         if ($voice.Voice.Culture.TwoLetterISOLanguageName -ne 'it') {
-            throw 'Installa una voce italiana nelle impostazioni vocali di Windows.'
+            throw 'Install an Italian voice in Windows speech settings.'
         }
         $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(
             16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,
             [System.Speech.AudioFormat.AudioChannel]::Mono
         )
-        # Alcune voci aggiungono una lunga pausa. Il test Rust aggiunge il
-        # silenzio necessario dopo la decodifica del PCM mono a 16 kHz.
+        # Some voices add a long pause. The Rust test adds the necessary
+        # silence after decoding the 16 kHz mono PCM samples.
         foreach ($rate in 1..4) {
             $stream = [System.IO.MemoryStream]::new()
             try {
@@ -54,13 +55,13 @@ function New-KestrelSyntheticSpeech {
             while ($length -ge 2 -and $audio[$length - 1] -eq 0 -and $audio[$length - 2] -eq 0) {
                 $length -= 2
             }
-            if ($length -eq 0) { throw 'La sintesi vocale ha prodotto solo silenzio.' }
-            # Windows limita ogni variabile di ambiente a 32.767 caratteri.
+            if ($length -eq 0) { throw 'Speech synthesis produced only silence.' }
+            # Windows limits each environment variable to 32,767 characters.
             if ($length -le 24570) {
                 return [Convert]::ToBase64String($audio, 0, $length)
             }
         }
-        throw 'Il campione di voce sintetica è troppo lungo.'
+        throw 'The synthesized speech sample is too long.'
     } finally {
         $voice.Dispose()
     }
@@ -76,22 +77,22 @@ try {
     $env:KESTREL_TEST_GEMROUTER = '1'
     $null = New-Item -ItemType Directory -Path 'target' -Force
     $log = Join-Path (Get-Location).Path 'target\gemrouter-e2e.log'
-    Write-Host 'Prova remota GemRouter con dati sintetici. Le richieste consumano quota.'
+    Write-Host 'Running remote GemRouter tests with synthetic data. Requests count toward your quota.'
     cargo test --locked -p kestrel-brain --lib gemrouter_ -- --ignored --nocapture --test-threads=1 2>&1 |
         Tee-Object -FilePath $log
     $code = $LASTEXITCODE
     if ($code -ne 0) {
-        throw "Cargo ha restituito il codice $code. Consulta $log"
+        throw "Cargo exited with code $code. See $log"
     }
-    foreach ($test in 'vision', 'simulated_drive', 'risk', 'speech', 'live_setup', 'live_action', 'spoken_action') {
+    foreach ($test in 'languages', 'vision', 'simulated_drive', 'risk', 'speech', 'live_setup', 'live_action', 'spoken_action') {
         if (-not (Select-String -LiteralPath $log -SimpleMatch "::gemrouter_$test " -Quiet)) {
-            throw "Prova gemrouter_$test mancante. Consulta $log"
+            throw "Missing test gemrouter_$test. See $log"
         }
     }
     if (-not (Select-String -LiteralPath $log -Pattern 'PCM bytes received [1-9][0-9]+, transcript present true, recognized red true' -Quiet)) {
-        throw "Live non ha restituito sia audio sia il colore corretto. Consulta $log"
+        throw "Expected Live audio and a transcript identifying the correct color. See $log"
     }
-    Write-Host "Prove completate. Risultati in $log"
+    Write-Host "Tests complete. Results saved to $log"
 } finally {
     $env:KESTREL_TEST_GEMROUTER = $previousConsent
     $env:KESTREL_TEST_CIAO_PCM16_BASE64 = $previousAudio

@@ -12,7 +12,7 @@ pub mod probe;
 #[cfg(test)]
 mod fixture;
 
-use kestrel_protocol::{Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary};
+use kestrel_protocol::{Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary, tr};
 use std::sync::{Mutex, atomic::AtomicBool};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -32,15 +32,19 @@ struct Observation {
 impl Observation {
     fn validate(&self, private: Option<&ProcessIdentity>, region: [f64; 4]) -> Result<(), String> {
         if self.private.as_ref() != private || self.region != region {
-            return Err("target or capture region changed".into());
+            return Err(tr!(
+                "The target or capture area has changed.",
+                "La destinazione o l’area di acquisizione è cambiata."
+            )
+            .into());
         }
         if let Some(target) = private {
-            let window = self
-                .active
-                .filter(|w| w.matches(target))
-                .ok_or("lost private target")?;
+            let window = self.active.filter(|w| w.matches(target)).ok_or(tr!(
+                "The private app is no longer available.",
+                "L’app privata non è più disponibile."
+            ))?;
             if window.verify()? != self.region {
-                return Err("private window moved or resized; capture again".into());
+                return Err(tr!("The private window moved or changed size. Capture it again.", "La finestra privata è stata spostata o ridimensionata. Richiedi una nuova cattura.").into());
             }
         }
         Ok(())
@@ -49,7 +53,11 @@ impl Observation {
     fn verify_window(&self, token: probe::WindowToken) -> Result<(), String> {
         let rect = token.verify()?;
         if !self.windows.contains(&(token, rect)) {
-            return Err("window changed since capture; capture again".into());
+            return Err(tr!(
+                "The window has changed. Capture it again.",
+                "La finestra è cambiata. Richiedi una nuova cattura."
+            )
+            .into());
         }
         Ok(())
     }
@@ -82,7 +90,13 @@ impl WindowsEngine {
             .unwrap()
             .observed
             .clone()
-            .ok_or_else(|| "no current screen observation".into())
+            .ok_or_else(|| {
+                tr!(
+                    "No current screen capture is available.",
+                    "Nessuna cattura dello schermo disponibile."
+                )
+                .into()
+            })
     }
 }
 
@@ -124,7 +138,11 @@ impl PlatformEngine for WindowsEngine {
             capture::capture_screen(display_id, private_target, max_edge, jpeg_quality)?;
         let mut state = self.capture.lock().unwrap();
         if state.generation != generation {
-            return Err("capture superseded".into());
+            return Err(tr!(
+                "A newer screen capture replaced this one.",
+                "Una nuova cattura ha sostituito la precedente."
+            )
+            .into());
         }
         state.observed = Some(observation);
         Ok(frame)

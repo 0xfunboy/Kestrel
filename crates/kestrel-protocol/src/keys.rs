@@ -1,5 +1,6 @@
 //! Key normalization and canonical names shared across Windows, Linux and macOS.
 
+use crate::{tr, tr_format};
 use std::collections::HashSet;
 
 pub const MODIFIER_KEYS: &[&str] = &["cmd", "control", "option", "shift", "fn"];
@@ -86,21 +87,33 @@ pub fn parse_combo(combo: &str, windows_keys: bool) -> Result<Vec<String>, Strin
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
     for part in combo.split('+') {
-        let norm = normalize_key(part, windows_keys)
-            .ok_or_else(|| format!("unknown key {part:?} in combo {combo:?}"))?;
+        let norm = normalize_key(part, windows_keys).ok_or_else(|| {
+            tr_format!(
+                "Unknown key {part:?} in combination {combo:?}",
+                "Tasto {part:?} sconosciuto nella combinazione {combo:?}"
+            )
+        })?;
         if !seen.insert(unside(&norm).to_string()) || keys.len() >= 5 {
-            return Err("duplicate key or oversized key combination".into());
+            return Err(tr!(
+                "The combination repeats a key or contains more than five keys.",
+                "La combinazione ripete un tasto o contiene più di cinque tasti."
+            )
+            .into());
         }
         keys.push(norm);
     }
     if keys.is_empty() {
-        return Err("empty key combo".into());
+        return Err(tr!("Empty key combination", "Combinazione di tasti vuota").into());
     }
     if keys.len() > 1
         && (!keys[..keys.len() - 1].iter().all(|k| is_modifier(k))
             || is_modifier(keys.last().unwrap()))
     {
-        return Err("expected modifiers followed by one key".into());
+        return Err(tr!(
+            "Use modifier keys followed by a single key.",
+            "Usa i tasti modificatori seguiti da un solo tasto."
+        )
+        .into());
     }
     Ok(keys)
 }

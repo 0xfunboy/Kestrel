@@ -1,4 +1,5 @@
 //! OpenAI-compatible vision planner (Ollama, LM Studio, vLLM, OpenRouter, OpenAI).
+use kestrel_protocol::{tr, tr_format};
 use std::time::Instant;
 
 use base64::Engine;
@@ -33,9 +34,12 @@ pub(super) fn validate<'a>(
     let bound = !key.is_empty() && base == cfg.compatible_key_endpoint();
     match vendor {
         "ollama" | "lmstudio" | "vllm" => Ok(None),
-        "openai" | "openrouter" if !bound => Err(format!("Configura una chiave per {vendor}")),
+        "openai" | "openrouter" if !bound => Err(tr_format!(
+            "Set an API key for {vendor}",
+            "Configura una chiave per {vendor}"
+        )),
         "openai" | "openrouter" | "openai-compatible" => Ok(bound.then_some(key)),
-        _ => Err("Provider non supportato".into()),
+        _ => Err(tr!("Unsupported provider", "Provider non supportato").into()),
     }
 }
 
@@ -88,7 +92,11 @@ pub async fn stream_plan(
     let t0 = Instant::now();
     let request = request(cfg, secrets, vendor, false)?;
     if !messages.last().is_some_and(|msg| msg.role == "user") {
-        return Err("Turno senza messaggio utente".into());
+        return Err(tr!(
+            "Turn is missing a user message",
+            "Turno senza messaggio utente"
+        )
+        .into());
     }
     let mut api_msgs = vec![json!({ "role": "system", "content": system })];
     let last_idx = messages.len().saturating_sub(1);
@@ -115,28 +123,37 @@ pub async fn stream_plan(
         body["temperature"] = json!(0.2);
     }
     let data = transport::json(request.json(&body)).await?;
-    let choice = data
-        .pointer("/choices/0")
-        .ok_or("Risposta chat senza messaggi")?;
+    let choice = data.pointer("/choices/0").ok_or(tr!(
+        "Chat response contains no messages",
+        "Risposta chat senza messaggi"
+    ))?;
     if choice["finish_reason"] == "content_filter"
         || choice
             .pointer("/message/refusal")
             .is_some_and(|r| !r.is_null())
     {
-        return Err(super::BLOCKED.into());
+        return Err(super::blocked_message().into());
     }
     if choice
         .get("finish_reason")
         .is_some_and(|reason| reason != "stop")
     {
-        return Err("Risposta del modello interrotta".into());
+        return Err(tr!(
+            "Model response interrupted",
+            "Risposta del modello interrotta"
+        )
+        .into());
     }
     let text = choice
         .pointer("/message/content")
         .and_then(Value::as_str)
-        .ok_or("Contenuto chat non valido")?;
+        .ok_or(tr!("Invalid chat content", "Contenuto chat non valido"))?;
     if text.len() > 32 * 1024 {
-        return Err("Risposta del modello troppo lunga".into());
+        return Err(tr!(
+            "Model response too long",
+            "Risposta del modello troppo lunga"
+        )
+        .into());
     }
     Ok(PlanResponse {
         text: text.trim().into(),

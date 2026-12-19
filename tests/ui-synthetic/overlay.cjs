@@ -86,7 +86,7 @@ module.exports = async function testOverlay(page, picture) {
 
       fire('avatar-target', at(285, 111));
       fire('overlay-mark', {kind: 'point', ...at(285, 111), label: 'Apri'});
-      fire('overlay-mark', {kind: 'point', ...at(287, 111), label: 'Apri qui'});
+      fire('overlay-mark', {kind: 'point', ...at(287, 111), label: 'Open here'});
       fire('avatar-state', 'done');
       fire('busy', false);
       move(100, 245);
@@ -139,7 +139,7 @@ async function preview(p) {
     g.fillStyle = '#101827';
     g.fillRect(0, 185, 641, 152);
     const at = { x: 200, y: 200 };
-    for (const [index, name] of ['Cursore', 'Ascolto', 'Bersaglio', 'Conferma'].entries()) {
+    for (const [index, name] of ['Cursor', 'Listening', 'Target', 'Confirmation'].entries()) {
       const x = index * 160 + 80;
       g.fillStyle = '#0a243b';
       g.fillText(name, x, 34);

@@ -1,6 +1,7 @@
 //! Physical-pixel GDI capture. A private target never falls back to desktop pixels.
 
 use kestrel_protocol::ProcessIdentity;
+use kestrel_protocol::tr;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
@@ -22,7 +23,13 @@ fn frame_size(w: i32, h: i32) -> Result<usize, String> {
         .checked_mul(h.max(0) as usize)
         .filter(|&pixels| pixels != 0 && pixels <= MAX_PIXELS)
         .map(|pixels| pixels * 4)
-        .ok_or_else(|| "empty or oversized capture region".into())
+        .ok_or_else(|| {
+            tr!(
+                "The capture area is empty or too large.",
+                "L’area di acquisizione è vuota o troppo grande."
+            )
+            .into()
+        })
 }
 
 fn capture_rect_gdi(region: [f64; 4], window: Option<HWND>) -> Result<BgraFrame, String> {
@@ -43,7 +50,11 @@ fn capture_rect_gdi(region: [f64; 4], window: Option<HWND>) -> Result<BgraFrame,
     unsafe {
         let screen_dc = GetDC(None);
         if screen_dc.is_invalid() {
-            return Err("GetDC(NULL) failed".into());
+            return Err(tr!(
+                "Cannot access the display (GetDC failed).",
+                "Impossibile accedere allo schermo (GetDC non riuscita)."
+            )
+            .into());
         }
         let mem_dc = CreateCompatibleDC(Some(screen_dc));
         let bmp = CreateCompatibleBitmap(screen_dc, w, h);
@@ -79,7 +90,11 @@ fn capture_rect_gdi(region: [f64; 4], window: Option<HWND>) -> Result<BgraFrame,
         }
         ReleaseDC(None, screen_dc);
         if rows != h {
-            return Err("screen/window pixel readback failed or incomplete".into());
+            return Err(tr!(
+                "The screen or window capture failed or is incomplete.",
+                "La cattura dello schermo o della finestra non è riuscita o è incompleta."
+            )
+            .into());
         }
     }
     Ok(BgraFrame {
@@ -101,7 +116,10 @@ fn observe(
             .filter(|w| !w.title.is_empty() && w.rect[2] >= 24.0 && w.rect[3] >= 24.0)
             .filter_map(WindowToken::from_window)
             .find(|token| token.matches(target))
-            .ok_or("private target is sensitive, unavailable or changed")?;
+            .ok_or(tr!(
+                "The private app is protected, unavailable or has changed.",
+                "L’app privata è protetta, non disponibile o è cambiata."
+            ))?;
         let region = token.verify()?;
         windows.push((token, region));
         (Some(token), region)
@@ -109,7 +127,10 @@ fn observe(
         let mon = probe::displays()
             .into_iter()
             .find(|d| d.id == display_id)
-            .ok_or("selected display is unavailable; choose a different display")?;
+            .ok_or(tr!(
+                "The selected display is unavailable. Choose a different display.",
+                "Lo schermo selezionato non è disponibile. Scegli un altro schermo."
+            ))?;
         let region = [
             mon.origin_x as f64,
             mon.origin_y as f64,
@@ -148,7 +169,15 @@ pub(super) fn capture_screen(
     let mut observed = observe(display_id, private_target)?;
     let region = observed.region;
     let hwnd = if private_target.is_some() {
-        Some(observed.active.ok_or("lost private target")?.handle())
+        Some(
+            observed
+                .active
+                .ok_or(tr!(
+                    "The private app is no longer available.",
+                    "L’app privata non è più disponibile."
+                ))?
+                .handle(),
+        )
     } else {
         None
     };
@@ -172,10 +201,11 @@ pub(super) fn capture_screen(
         .iter()
         .all(|px| px[..3] == [0, 0, 0])
     {
-        return Err(
+        return Err(tr!(
+            "The image is black or fully protected. Select a different window or display.",
             "Immagine nera o interamente protetta. Seleziona un'altra finestra o un altro schermo."
-                .into(),
-        );
+        )
+        .into());
     }
     let thumb = bgra.thumbnail();
     let fitted = if max_edge != 0 && bgra.width.max(bgra.height) > max_edge {

@@ -1,4 +1,5 @@
 //! One egress policy and bounded responses for every HTTP adapter.
+use kestrel_protocol::tr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ pub(super) fn request(
     validate(cfg, base)?;
     let url = format!("{}/{}", base.trim_end_matches('/'), endpoint);
     check_egress_url(&url, cfg.allow_cloud, Some(&cfg.allowed_hosts))?;
-    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    static CLIENT: OnceLock<Result<Client, ()>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
             let local = [
@@ -39,10 +40,15 @@ pub(super) fn request(
                 .connect_timeout(Duration::from_secs(8))
                 .user_agent(concat!("Kestrel/", env!("CARGO_PKG_VERSION")))
                 .build()
-                .map_err(|_| "Impossibile inizializzare il client HTTP".into())
+                .map_err(|_| ())
         })
         .as_ref()
-        .map_err(Clone::clone)?;
+        .map_err(|_| {
+            tr!(
+                "Could not initialize the HTTP client",
+                "Impossibile inizializzare il client HTTP"
+            )
+        })?;
     Ok(client
         .request(method, url)
         .timeout(Duration::from_secs(seconds)))
@@ -50,23 +56,38 @@ pub(super) fn request(
 
 fn request_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
-        "Tempo di risposta del modello scaduto"
+        tr!("Timed out waiting for the model", "Tempo di risposta del modello scaduto")
     } else if error.is_connect() {
-        "Connessione non riuscita. Verifica che il server sia avviato e l'indirizzo sia corretto."
+        tr!("Connection failed. Check that the server is running and the address is correct.", "Connessione non riuscita. Verifica che il server sia avviato e l'indirizzo sia corretto.")
     } else {
-        "Errore durante la richiesta al modello"
+        tr!("Model request failed", "Errore durante la richiesta al modello")
     }
     .into()
 }
 
 pub(super) fn http_error(status: StatusCode) -> String {
     let hint = match status.as_u16() {
-        301..=399 => "redirect rifiutato, usa l'indirizzo definitivo",
-        400 | 422 => "verifica i parametri e il supporto immagini del modello",
-        401 | 403 => "verifica la chiave e le autorizzazioni",
-        404 => "verifica l'indirizzo API e il nome del modello",
-        429 => "limite di richieste raggiunto",
-        _ => "richiesta rifiutata dal servizio",
+        301..=399 => tr!(
+            "Redirect refused. Use the final address.",
+            "Redirect rifiutato, usa l'indirizzo definitivo."
+        ),
+        400 | 422 => tr!(
+            "Check the parameters and the model's image support.",
+            "Verifica i parametri e il supporto immagini del modello."
+        ),
+        401 | 403 => tr!(
+            "Check the API key and permissions.",
+            "Verifica la chiave e le autorizzazioni."
+        ),
+        404 => tr!(
+            "Check the API address and model name.",
+            "Verifica l'indirizzo API e il nome del modello."
+        ),
+        429 => tr!("Rate limit reached.", "Limite di richieste raggiunto."),
+        _ => tr!(
+            "The service rejected the request.",
+            "Richiesta rifiutata dal servizio."
+        ),
     };
     format!("HTTP {}. {hint}", status.as_u16())
 }
@@ -75,7 +96,11 @@ async fn bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, String
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(request_error)? {
         if data.len() + chunk.len() > limit {
-            return Err("Risposta del modello troppo grande".into());
+            return Err(tr!(
+                "Model response too large",
+                "Risposta del modello troppo grande"
+            )
+            .into());
         }
         data.extend_from_slice(&chunk);
     }
@@ -118,10 +143,15 @@ pub(super) async fn routed(request: RequestBuilder, route: Route<'_>) -> Result<
 }
 
 fn decode_json(bytes: &[u8]) -> Result<Value, String> {
-    let data: Value = serde_json::from_slice(bytes).map_err(|_| "Risposta JSON non valida")?;
+    let data: Value = serde_json::from_slice(bytes)
+        .map_err(|_| tr!("Invalid JSON response", "Risposta JSON non valida"))?;
     routing::check_refusal(&data)?;
     if data.get("error").is_some_and(|e| !e.is_null()) {
-        return Err("Il modello ha restituito un errore".into());
+        return Err(tr!(
+            "The model returned an error",
+            "Il modello ha restituito un errore"
+        )
+        .into());
     }
     Ok(data)
 }
@@ -142,7 +172,7 @@ pub(crate) async fn routed_json(
 pub(super) fn model_list(items: Option<&Value>, field: &str) -> Result<Vec<String>, String> {
     let items = items
         .and_then(Value::as_array)
-        .ok_or("Catalogo modelli non valido")?;
+        .ok_or(tr!("Invalid model catalog", "Catalogo modelli non valido"))?;
     let mut names: Vec<_> = items
         .iter()
         .filter_map(|m| m.get(field)?.as_str())
@@ -157,7 +187,7 @@ pub(super) fn model_list(items: Option<&Value>, field: &str) -> Result<Vec<Strin
         .map(str::to_owned)
         .collect();
     if names.is_empty() {
-        return Err("Server raggiungibile, ma nessun modello disponibile. Installa o carica un modello con supporto immagini.".into());
+        return Err(tr!("The server is reachable but has no available models. Install or load a vision model.", "Server raggiungibile, ma nessun modello disponibile. Installa o carica un modello con supporto immagini.").into());
     }
     names.sort();
     names.dedup();

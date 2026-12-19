@@ -1,8 +1,10 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Compila e verifica Kestrel per Windows x64. Richiede una sessione grafica.
-Le prove usano finestre di test e non effettuano chiamate ai modelli.
+Builds and verifies Kestrel for Windows x64.
+.DESCRIPTION
+Requires an interactive desktop session. The checks use test windows and
+do not send requests to model providers.
 #>
 [CmdletBinding()]
 param([switch] $Stage)
@@ -10,7 +12,7 @@ param([switch] $Stage)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if (-not $IsWindows -or $MyInvocation.InvocationName -eq '.') {
-    throw 'Esegui lo script direttamente da PowerShell 7 su Windows.'
+    throw 'Run this script directly from PowerShell 7 on Windows.'
 }
 
 function Invoke-KestrelCargo {
@@ -25,7 +27,7 @@ function Test-KestrelDesktop {
     try {
         if (-not $process.WaitForExit(90000)) {
             $process.Kill()
-            throw 'Timeout di Kestrel --self-test'
+            throw 'Kestrel --self-test timed out.'
         }
         if ($process.ExitCode -ne 0) { throw "Kestrel --self-test ($($process.ExitCode))" }
         Write-Host "WebView2 OK ($Executable)"
@@ -65,7 +67,7 @@ function Write-KestrelNotices {
                 $out.WriteLine([IO.File]::ReadAllText($file.FullName))
             }
         }
-        Write-Host "$($packages.Count) dipendenze in THIRD-PARTY-NOTICES.txt"
+        Write-Host "Listed $($packages.Count) dependencies in THIRD-PARTY-NOTICES.txt"
     } finally {
         $out.Dispose()
     }
@@ -75,16 +77,16 @@ function Test-KestrelArchive {
     param([string] $Zip, [System.Collections.IDictionary] $Files)
     $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
     try {
-        if ($archive.Entries.Count -ne $Files.Count) { throw 'Numero di file inatteso nello ZIP' }
+        if ($archive.Entries.Count -ne $Files.Count) { throw 'The ZIP archive contains an unexpected number of files.' }
         foreach ($name in $Files.Keys) {
             $file = $Files[$name]
             $entry = $archive.GetEntry($name)
-            if (!$entry) { throw "File assente nello ZIP ($name)" }
+            if (!$entry) { throw "Missing file in ZIP archive ($name)" }
             $stream = $entry.Open()
             try {
                 $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
                 if ($hash -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) {
-                    throw "Contenuto ZIP differente ($name)"
+                    throw "File in ZIP archive differs from the original ($name)"
                 }
             } finally {
                 $stream.Dispose()
@@ -99,7 +101,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
     if ((rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') {
-        throw 'Usa il toolchain Rust x86_64-pc-windows-msvc.'
+        throw 'Use the x86_64-pc-windows-msvc Rust toolchain.'
     }
     $target = Join-Path $root 'target'
     Invoke-KestrelCargo @('fmt', '--all', '--', '--check')
@@ -125,7 +127,7 @@ try {
     $exe = Join-Path $target 'release/kestrel.exe'
     $bytes = [IO.File]::ReadAllBytes($exe)
     if ([Text.Encoding]::UTF8.GetString($bytes).Contains($HOME, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Il binario contiene ancora il percorso del profilo locale.'
+        throw 'The binary still contains the local user profile path.'
     }
     Test-KestrelDesktop $exe
     $dist = if ($Stage) { Join-Path $target 'release-staging' } else { Join-Path $root 'dist' }

@@ -8,7 +8,7 @@
 //! - Speech/control: `say "..."`, `done "..."`
 
 use crate::keys::{is_modifier, normalize_key, parse_combo};
-use crate::{Action, Command};
+use crate::{Action, Command, tr, tr_format};
 
 pub const MAX_TYPE_CHARS: usize = 2000;
 pub const MAX_WAIT_MS: u64 = 10_000;
@@ -17,7 +17,11 @@ pub const MAX_WAIT_MS: u64 = 10_000;
 /// Ignores blank lines, comments (`#`), and markdown fences (` ``` `).
 pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, String> {
     if raw.len() > 12_288 || raw.contains(['\0', '\n', '\r']) {
-        return Err("invalid or oversized command line".into());
+        return Err(tr!(
+            "The command line is invalid or too long.",
+            "La riga di comando non è valida o è troppo lunga."
+        )
+        .into());
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("```") {
@@ -29,9 +33,16 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
 
     let action = match verb.as_str() {
         "click" if rest.starts_with('#') => {
-            let (id, tail) = parse_element_prefix(rest).ok_or("click needs #N")?;
+            let (id, tail) = parse_element_prefix(rest).ok_or(tr!(
+                "The click command needs an element ID in the form #N.",
+                "Il comando click richiede l’ID di un elemento nel formato #N."
+            ))?;
             if !tail.is_empty() {
-                return Err("unexpected arguments after element".into());
+                return Err(tr!(
+                    "Unexpected arguments after the element ID",
+                    "Argomenti imprevisti dopo l’ID dell’elemento"
+                )
+                .into());
             }
             Action::ElPress { id }
         }
@@ -66,7 +77,12 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
                 [dir, amt] => {
                     let (dx, dy) = scroll_dir_to_delta(
                         dir,
-                        amt.parse::<f64>().map_err(|_| "bad scroll amount")?,
+                        amt.parse::<f64>().map_err(|_| {
+                            tr!(
+                                "Invalid scroll amount",
+                                "Distanza di scorrimento non valida"
+                            )
+                        })?,
                     )?;
                     Action::Scroll {
                         x: None,
@@ -76,14 +92,33 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
                     }
                 }
                 [x, y, dir, amt] => {
-                    let x = x.parse::<f64>().map_err(|_| "bad scroll x")?;
-                    let y = y.parse::<f64>().map_err(|_| "bad scroll y")?;
+                    let x = x.parse::<f64>().map_err(|_| {
+                        tr!(
+                            "Invalid x coordinate for scroll",
+                            "Coordinata x non valida per scroll"
+                        )
+                    })?;
+                    let y = y.parse::<f64>().map_err(|_| {
+                        tr!(
+                            "Invalid y coordinate for scroll",
+                            "Coordinata y non valida per scroll"
+                        )
+                    })?;
                     if !x.is_finite() || !y.is_finite() {
-                        return Err("invalid scroll coordinates".into());
+                        return Err(tr!(
+                            "Invalid scroll coordinates",
+                            "Coordinate di scorrimento non valide"
+                        )
+                        .into());
                     }
                     let (dx, dy) = scroll_dir_to_delta(
                         dir,
-                        amt.parse::<f64>().map_err(|_| "bad scroll amount")?,
+                        amt.parse::<f64>().map_err(|_| {
+                            tr!(
+                                "Invalid scroll amount",
+                                "Distanza di scorrimento non valida"
+                            )
+                        })?,
                     )?;
                     Action::Scroll {
                         x: Some(x),
@@ -92,7 +127,12 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
                         dy,
                     }
                 }
-                _ => return Err(format!("invalid scroll syntax: {trimmed}")),
+                _ => {
+                    return Err(tr_format!(
+                        "Invalid scroll syntax in {trimmed}",
+                        "Sintassi di scroll non valida in {trimmed}"
+                    ));
+                }
             }
         }
         "type" => {
@@ -109,7 +149,10 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
         "press" | "key" | "hotkey" => {
             if let Some((id, tail)) = parse_element_prefix(rest) {
                 if !tail.is_empty() {
-                    return Err(format!("unexpected trailing args on press #{id}"));
+                    return Err(tr_format!(
+                        "Unexpected arguments after press #{id}",
+                        "Argomenti imprevisti dopo press #{id}"
+                    ));
                 }
                 Action::ElPress { id }
             } else {
@@ -118,16 +161,27 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
             }
         }
         "focus" => {
-            let (id, tail) =
-                parse_element_prefix(rest).ok_or_else(|| format!("focus needs #N: {trimmed}"))?;
+            let (id, tail) = parse_element_prefix(rest).ok_or_else(|| {
+                tr_format!(
+                    "The focus command needs an element ID in the form #N ({trimmed}).",
+                    "Il comando focus richiede l’ID di un elemento nel formato #N ({trimmed})."
+                )
+            })?;
             if !tail.is_empty() {
-                return Err(format!("unexpected trailing args on focus #{id}"));
+                return Err(tr_format!(
+                    "Unexpected arguments after focus #{id}",
+                    "Argomenti imprevisti dopo focus #{id}"
+                ));
             }
             Action::Focus { id }
         }
         "hold" => {
-            let key = normalize_key(rest, windows_keys)
-                .ok_or_else(|| format!("unknown hold key {rest:?}"))?;
+            let key = normalize_key(rest, windows_keys).ok_or_else(|| {
+                tr_format!(
+                    "Unknown key {rest:?} in hold",
+                    "Tasto {rest:?} sconosciuto in hold"
+                )
+            })?;
             let modifier = is_modifier(&key);
             Action::Hold { key, modifier }
         }
@@ -135,8 +189,12 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
             if rest.eq_ignore_ascii_case("all") {
                 Action::Release { key: "all".into() }
             } else {
-                let key = normalize_key(rest, windows_keys)
-                    .ok_or_else(|| format!("unknown release key {rest:?}"))?;
+                let key = normalize_key(rest, windows_keys).ok_or_else(|| {
+                    tr_format!(
+                        "Unknown key {rest:?} in release",
+                        "Tasto {rest:?} sconosciuto in release"
+                    )
+                })?;
                 Action::Release { key }
             }
         }
@@ -145,7 +203,12 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
                 .trim_end_matches("ms")
                 .trim()
                 .parse::<u64>()
-                .map_err(|_| "bad wait ms")?;
+                .map_err(|_| {
+                    tr!(
+                        "Invalid wait duration in milliseconds",
+                        "Durata di attesa in millisecondi non valida"
+                    )
+                })?;
             Action::Wait {
                 ms: ms.min(MAX_WAIT_MS),
             }
@@ -211,7 +274,12 @@ pub fn parse_line(raw: &str, windows_keys: bool) -> Result<Option<Command>, Stri
             };
             Action::Done { summary }
         }
-        _ => return Err(format!("unknown command verb {verb:?}")),
+        _ => {
+            return Err(tr_format!(
+                "Unknown command {verb:?}",
+                "Comando {verb:?} sconosciuto"
+            ));
+        }
     };
 
     Ok(Some(Command {
@@ -233,10 +301,17 @@ fn check_type_len(text: &str) -> Result<(), String> {
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
     {
-        return Err("invalid empty text or control character".into());
+        return Err(tr!(
+            "The text is empty or contains an invalid control character.",
+            "Il testo è vuoto o contiene un carattere di controllo non valido."
+        )
+        .into());
     }
     if text.chars().count() > MAX_TYPE_CHARS {
-        return Err(format!("typed text exceeds {MAX_TYPE_CHARS} char cap"));
+        return Err(tr_format!(
+            "The text exceeds the limit of {MAX_TYPE_CHARS} characters.",
+            "Il testo supera il limite di {MAX_TYPE_CHARS} caratteri."
+        ));
     }
     Ok(())
 }
@@ -255,15 +330,23 @@ fn parse_element_prefix(s: &str) -> Option<(u32, &str)> {
 fn parse_f64_list(s: &str, count: usize) -> Result<Vec<f64>, String> {
     let parts: Vec<&str> = s.split_whitespace().collect();
     if parts.len() != count {
-        return Err(format!("expected {count} numbers, got {}", parts.len()));
+        return Err(tr_format!(
+            "Expected {count} numbers, received {}",
+            "Erano previsti {count} numeri, ne sono stati ricevuti {}",
+            parts.len()
+        ));
     }
     let mut out = Vec::with_capacity(count);
     for p in parts {
         let v = p
             .parse::<f64>()
-            .map_err(|_| format!("invalid number {p:?}"))?;
+            .map_err(|_| tr_format!("Invalid number {p:?}", "Numero non valido {p:?}"))?;
         if !v.is_finite() {
-            return Err("non-finite coordinate".into());
+            return Err(tr!(
+                "Coordinates must be finite numbers.",
+                "Le coordinate devono essere numeri finiti."
+            )
+            .into());
         }
         out.push(v);
     }
@@ -278,42 +361,71 @@ fn parse_xy(s: &str) -> Result<(f64, f64), String> {
 fn parse_xy_tail(s: &str) -> Result<(f64, f64, &str), String> {
     let (w1, r1) = split_word(s.trim());
     let (w2, r2) = split_word(r1.trim());
-    let x = w1.parse::<f64>().map_err(|_| format!("bad x {w1:?}"))?;
-    let y = w2.parse::<f64>().map_err(|_| format!("bad y {w2:?}"))?;
+    let x = w1.parse::<f64>().map_err(|_| {
+        tr_format!(
+            "Invalid x coordinate {w1:?}",
+            "Coordinata x non valida {w1:?}"
+        )
+    })?;
+    let y = w2.parse::<f64>().map_err(|_| {
+        tr_format!(
+            "Invalid y coordinate {w2:?}",
+            "Coordinata y non valida {w2:?}"
+        )
+    })?;
     if !x.is_finite() || !y.is_finite() {
-        return Err("non-finite coordinate".into());
+        return Err(tr!(
+            "Coordinates must be finite numbers.",
+            "Le coordinate devono essere numeri finiti."
+        )
+        .into());
     }
     Ok((x, y, r2.trim()))
 }
 
 fn scroll_dir_to_delta(dir: &str, amt: f64) -> Result<(f64, f64), String> {
     if !(0.1..=100.0).contains(&amt) {
-        return Err("scroll amount must be in 0.1..=100".into());
+        return Err(tr!(
+            "The scroll amount must be between 0.1 and 100.",
+            "La distanza di scorrimento deve essere compresa tra 0.1 e 100."
+        )
+        .into());
     }
     match dir.to_ascii_lowercase().as_str() {
         "up" => Ok((0.0, amt.abs())),
         "down" => Ok((0.0, -amt.abs())),
         "left" => Ok((-amt.abs(), 0.0)),
         "right" => Ok((amt.abs(), 0.0)),
-        _ => Err(format!("unknown scroll direction {dir:?}")),
+        _ => Err(tr_format!(
+            "Unknown scroll direction {dir:?}",
+            "Direzione di scorrimento sconosciuta {dir:?}"
+        )),
     }
 }
 
 fn parse_quoted(s: &str) -> Result<String, String> {
     let s = s.trim();
     if s.starts_with('"') {
-        serde_json::from_str::<String>(s).map_err(|e| format!("invalid quoted string: {e}"))
+        serde_json::from_str::<String>(s).map_err(|e| {
+            tr_format!(
+                "Invalid quoted string ({e})",
+                "Stringa tra virgolette non valida ({e})"
+            )
+        })
     } else if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2 {
         Ok(s[1..s.len() - 1].to_string())
     } else {
-        Err(format!("expected quoted string, got {s:?}"))
+        Err(tr_format!(
+            "Expected a quoted string, received {s:?}",
+            "Era prevista una stringa tra virgolette, è stato ricevuto {s:?}"
+        ))
     }
 }
 
 fn parse_quoted_or_bare(s: &str) -> Result<String, String> {
     let s = s.trim();
     if s.is_empty() {
-        return Err("missing argument".into());
+        return Err(tr!("Missing argument", "Argomento mancante").into());
     }
     if s.starts_with('"') || s.starts_with('\'') {
         parse_quoted(s)

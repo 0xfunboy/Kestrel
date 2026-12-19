@@ -34,8 +34,10 @@ aside {
   align-items: center;
   gap: 12px;
 }
-.brand { padding: 27px 0 29px 22px; }
+.brand { padding: 24px 0 18px 22px; }
 .brand img { filter: drop-shadow(0 3px 12px #0087ff40); }
+.locale { margin: 0 21px 20px; }
+.locale span { font-size: 12px; color: var(--muted); }
 h1, h2 { font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; line-height: 1.24; font-weight: 600; }
 h1 { font-size: 21px; letter-spacing: -.4px; }
 .brand p { font-size: 13px; color: var(--muted); margin-top: 1px; }
@@ -243,7 +245,7 @@ button.primary:disabled { opacity: .56; }
   overflow-wrap: anywhere;
 }
 #logBox > div { padding: 11px 13px; border-bottom: 1px solid var(--line); }
-#logBox:empty::before { content: "Nessun evento in questa sessione."; display: block; padding: 14px; color: var(--muted); font: 14px "Segoe UI", sans-serif; }
+#logBox:empty::before { content: attr(data-empty); display: block; padding: 14px; color: var(--muted); font: 14px "Segoe UI", sans-serif; }
 #logBox > div:last-child { border-bottom: none; }
 #testMicrophone svg, #testSpeaker svg { color: var(--accent); }
 #micPeak { width: 110px; height: 8px; flex: none; appearance: none; margin-left: auto; }
@@ -286,7 +288,8 @@ dialog p { margin: 14px 0; line-height: 1.55; overflow-wrap: anywhere; color: #d
 dialog .row { justify-content: flex-end; margin-top: 22px; }
 @media (max-width: 835px), (max-height: 640px) {
   :root { --pad: 19px; --card: 15px; }
-  .brand { padding: 20px 10px 23px 17px; gap: 10px; }
+  .brand { padding: 18px 10px 13px 17px; gap: 10px; }
+  .locale { margin: 0 16px 14px; }
   nav { padding-inline: 8px; }
   nav button { font-size: 13px; gap: 10px; padding-inline: 10px; }
   fieldset { padding-top: 18px; }
@@ -295,17 +298,19 @@ dialog .row { justify-content: flex-end; margin-top: 22px; }
   .pair { column-gap: 13px; }
   section, article { gap: 12px; }
   .saved-model { padding: 0 16px 18px; }
-  .ribbon { width: 100%; }
+  .ribbon { max-height: 16vh; }
   footer { min-height: 60px; padding-block: 11px; gap: 8px; }
   #saveBtn { min-width: 78px; }
   button:not(nav button) { padding-inline: 12px; }
   #testVision, #testBtn { min-width: 128px; }
 }
-@media (max-height: 514px) { .ribbon { display: none; } }
+@media (max-height: 530px) { .ribbon { display: none; } }
 @media (max-width: 700px) {
   body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr) auto; }
   aside { grid-row: auto; }
   .brand, .profile { display: none; }
+  aside label.locale { flex-direction: row; align-items: center; margin: 8px 15px 0; gap: 12px; }
+  #language { width: auto; }
   nav { display: flex; padding: 8px; gap: 0; justify-content: space-around; }
   nav button { font-size: 12px; gap: 6px; padding: 8px; }
   nav button svg { display: none; }

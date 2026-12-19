@@ -1,18 +1,36 @@
 //! Local Win32 target for testing a single Kestrel action.
 //! Build with cargo build --locked -p kestrel-platform --example calibration.
+//! Run calibration.exe --lang=it for Italian labels.
+
+use kestrel_protocol::Language;
+
+fn select_language() {
+    if std::env::args_os().skip(1).any(|arg| arg == "--lang=it") {
+        Language::Italian.activate();
+    }
+}
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("Questa prova richiede Windows.");
+    select_language();
+    eprintln!(
+        "{}",
+        kestrel_protocol::tr!(
+            "This test requires Windows.",
+            "Questa prova richiede Windows."
+        )
+    );
 }
 
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
+    select_language();
     calibration::run()
 }
 
 #[cfg(windows)]
 mod calibration {
+    use kestrel_protocol::{tr, tr_format};
     use std::cell::Cell;
     use std::io::Write;
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -46,21 +64,22 @@ mod calibration {
             ("click", pt.x, pt.y)
         } else {
             (
-                "centro pulsante",
+                tr!("button center", "centro pulsante"),
                 (control.left + control.right) / 2,
                 (control.top + control.bottom) / 2,
             )
         };
         let (x, y) = (x - frame.left, y - frame.top);
-        let title = format!("Kestrel Calibration - COMPLETATO ({source} {x}, {y})");
+        let label = tr!("COMPLETED", "COMPLETATO");
+        let title = format!("Kestrel Calibration - {label} ({source} {x}, {y})");
         unsafe {
-            SetWindowTextW(button, w!("COMPLETATO"))?;
+            SetWindowTextW(button, &HSTRING::from(label))?;
             SetWindowTextW(window, &HSTRING::from(&title))?;
         }
         let mut out = std::io::stdout().lock();
         let _ = writeln!(
             out,
-            "BN_CLICKED COMPLETATO | {source} | x={x} y={y} | width={} height={}",
+            "BN_CLICKED {label} | {source} | x={x} y={y} | width={} height={}",
             frame.right - frame.left,
             frame.bottom - frame.top
         );
@@ -81,7 +100,14 @@ mod calibration {
                         && button.0 as isize == lp.0
                         && let Err(e) = completed(window, button)
                     {
-                        let _ = writeln!(std::io::stderr(), "Aggiornamento pulsante fallito: {e}");
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "{}",
+                            tr_format!(
+                                "Cannot update the button ({e})",
+                                "Impossibile aggiornare il pulsante ({e})"
+                            )
+                        );
                     }
                     LRESULT(0)
                 }
@@ -134,7 +160,7 @@ mod calibration {
             let button = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("BUTTON"),
-                w!("VERIFICA"),
+                &HSTRING::from(tr!("VERIFY", "VERIFICA")),
                 WS_CHILD | WS_VISIBLE | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
                 (client.right - width) / 2,
                 (client.bottom - height) / 2,

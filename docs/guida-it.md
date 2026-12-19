@@ -9,14 +9,24 @@ Kestrel è un assistente desktop open source per Windows x64. Puoi chiedere indi
 ## Primo avvio
 
 1. Estrai lo ZIP. Esegui **kestrel.exe** nella normale sessione Windows, senza privilegi amministrativi. Serve il runtime Microsoft Edge WebView2. L'app è portatile e la build locale è priva di firma Authenticode.
-2. Apri **Impostazioni → Connessione** dall'ingranaggio sulla barra o dall'icona nell'area di notifica. Al primo avvio, o se il modello non è configurato, si apre anche il pannello delle impostazioni.
-3. Scegli un servizio tra quelli descritti di seguito. Salva le modifiche prima di eseguire le prove.
-4. Usa **Test connessione** per leggere il catalogo. Con **Prova visiva**, Kestrel invia al modello di pianificazione selezionato un'immagine generata con due rettangoli e verifica dove indica il rosso. La prova può consumare quota e non acquisisce il desktop.
+2. Kestrel si apre in inglese per impostazione predefinita. Apri **Settings** dall'ingranaggio sulla barra o dal menu nell'area di notifica. In alto a sinistra, sotto **Interface language**, scegli **Italiano** e premi **Save**. La barra, le impostazioni e il menu cambiano subito lingua, senza riavvio.
+3. In **Connessione** scegli un **Servizio**, inserisci l'**ID del modello visivo** disponibile sul server e premi **Salva**.
+4. Usa **Test connessione** per leggere il catalogo. Per cambiare modello selezionalo nell'elenco, premi **Usa modello** e salva di nuovo. Con **Prova visiva** Kestrel invia al modello attivo un'immagine di esempio e verifica se individua il rettangolo rosso. La prova può consumare quota e non acquisisce il desktop.
 5. Prepara una finestra di prova senza dati personali. In **Schermo e privacy → App privata** selezionala e scegli **Imposta app**. Prova in **Dry-Run** con «Descrivi la finestra e indica il prossimo passo». Poi prova **Guida** con «Indicami dove dovrei cliccare per aprire il menu File».
+
+### Lingua dell'interfaccia, delle risposte e della dettatura
+
+La scelta in **Lingua dell’interfaccia** indica anche al modello di pianificazione e a Gemini Live in quale lingua rispondere. Puoi chiedere esplicitamente una risposta in un'altra lingua. Per tornare ai menu in inglese seleziona **English** e premi **Salva**.
+
+La dettatura con **Ctrl+Spazio** usa un suggerimento separato. In **Modelli e voce → Trascrizione e Gemini Live** imposta **Lingua della voce** su `it` se detti in italiano. Puoi farlo anche se preferisci i menu e le risposte in inglese. I nuovi profili usano `en`. L'aggiornamento e il cambio della lingua dell'interfaccia mantengono il valore già salvato. Lascia vuoto il campo per omettere il suggerimento.
+
+Per attivare la dettatura, inserisci in **Modello di trascrizione** un modello compatibile nel formato `gemini:modello` o `google:modello`, poi premi **Salva**. Il valore `off` la disattiva. Per ascoltare le risposte di Gemini Live abilita **Riproduci le risposte vocali Live**.
 
 ### GemRouter da Freefall
 
-In **Connessione** scegli **Importa GemRouter** e leggi la conferma. **Importa e abilita cloud** sovrascrive le impostazioni di Kestrel, sostituisce la chiave Gemini, elimina la chiave OpenAI salvata in Kestrel e abilita il cloud. L'importazione legge esclusivamente i parametri `GEMINI_API_KEY` e `FREEFALL_GEMINI_BASE_URL` dal file `%USERPROFILE%\.config\freefall-gemrouter\.env.gemrouter`. Il profilo originale resta invariato. Controlla l'host e i modelli prima di condividere contenuti reali.
+In **Connessione** scegli **Importa GemRouter** e leggi la conferma. **Importa e abilita cloud** scarta le modifiche in corso, sostituisce le impostazioni e la chiave Gemini, elimina la chiave compatibile con OpenAI e abilita il cloud solo per l'host importato. Restano le preferenze già salvate per la lingua dell'interfaccia, la lingua della voce e il microfono.
+
+L'importazione legge esclusivamente i parametri `GEMINI_API_KEY` e `FREEFALL_GEMINI_BASE_URL` dal file `%USERPROFILE%\.config\freefall-gemrouter\.env.gemrouter`. Il profilo originale resta invariato. Controlla l'host e i modelli prima di condividere contenuti reali.
 
 Il profilo configura pianificazione, alternative, localizzazione degli elementi, valutazione del rischio, trascrizione e Live. Se vuoi conservare altre impostazioni o chiavi, configura manualmente **Gemini / GemRouter** e i modelli desiderati.
 
@@ -45,16 +55,17 @@ Se un mixer virtuale restituisce solo silenzio, confronta il suo livello con que
 | Modalità | Effetto |
 | --- | --- |
 | **Dry-Run** | Mostra le azioni proposte sull'immagine corrente. Nessun input al desktop. |
-| **Guida** | Mostra indicazioni e segni sull'overlay. Rimuovili con **Pulisci**. |
+| **Guida** | Mostra indicazioni sullo schermo. Rimuovile con il pulsante a forma di gomma **Pulisci schermo**. |
 | **Background** | Richiede un'app privata. Usa i controlli accessibili tramite Windows UI Automation. Un campo modificato tramite `ValuePattern` viene sostituito per intero. I controlli incompatibili vengono rifiutati. |
 | **Drive Auto** | Usa subito il mouse e la tastiera reali per le azioni ordinarie. Convalida il bersaglio prima di agire. Tab e Invio richiedono comandi separati. |
 
-- **Drive Auto** esegue le azioni ordinarie senza conferma. Per quelle sensibili, con stima richiesta ma assente, o con rischio pari o superiore alla soglia (al massimo 75%) chiede **Approva una volta**. Anche i comandi vocali privi di trascrizione possono richiedere conferma. Il valutatore locale usa parole chiave e può sbagliare. **Background** chiede sempre conferma. **Rifiuta** o la scadenza di 60 secondi bloccano l'azione. Il pianificatore acquisisce una nuova immagine per verificarne l'effetto.
+- **Drive Auto** esegue le azioni ordinarie senza conferma. Chiede conferma per quelle sensibili, quando manca una stima richiesta o se il rischio raggiunge la soglia impostata. Dal 75% in su la conferma è sempre necessaria. Anche i comandi vocali privi di trascrizione possono richiedere conferma. Il valutatore locale usa parole chiave e può sbagliare. **Background** chiede sempre conferma.
+- Prima di scegliere **Approva una volta** verifica app, destinazione, testo ed effetto. Se il comando è lungo, scorri i dettagli fino in fondo per abilitare il pulsante. **Rifiuta**, **Esc** nella finestra di conferma o la scadenza di 60 secondi bloccano l'azione. Dopo un'azione il pianificatore acquisisce una nuova immagine per verificarne l'effetto.
 - In Drive un comando diretto come «Chiudi Opera» identifica un’unica finestra visibile sullo schermo selezionato o nel processo privato. Funziona anche con Chrome, Edge, Firefox e Brave. Kestrel invia una sola richiesta di chiusura a Windows e verifica l'esito. Lascia all'utente eventuali finestre di salvataggio. Con testo o dettatura il comando riconosciuto evita la pianificazione visiva. In Live la voce richiede lo strumento corrispondente e la conferma se la trascrizione è incerta.
 - **Stop**, il menu dell'area di notifica o **Esc due volte entro 900 ms** interrompono l'attività. La scorciatoia richiede il monitor globale. Se il monitor manca, Drive e Background restano disabilitati. Stop non annulla azioni già eseguite o dati già inviati.
 - Per dettare tieni premuto il microfono oppure **Ctrl+Spazio** e rilascia per inviare. Il limite è di 60 secondi. La trascrizione parte disattivata nel profilo locale. Controlla **Modelli e voce** per configurarla.
 - **Live** avvia una sessione con microfono e immagini aggiornate, anche quando si digita. Per chiuderla premi di nuovo **Live** o **Stop**. La riproduzione vocale è configurabile.
-- Il salvataggio delle impostazioni e il cambio di app privata riportano la modalità a Dry-Run. Per terminare il processo usa **Esci** nell'area di notifica.
+- Il salvataggio delle impostazioni e il cambio di app privata riportano la modalità a Dry-Run. Per terminare il processo usa **Esci da Kestrel** nell'area di notifica.
 
 ## Privacy e aggiornamento
 
@@ -114,7 +125,23 @@ cargo test --locked -p kestrel-platform --lib windows::fixture::drive_window -- 
 cargo test --locked -p kestrel-platform --lib windows::fixture::hotkeys -- --ignored --exact --nocapture
 ```
 
-Per una prova con il modello scelto esegui `cargo run --locked -p kestrel-platform --example calibration`. Seleziona **Kestrel Calibration** come app privata in Kestrel, verifica la selezione sulla barra, passa a Drive e chiedi un clic sul pulsante VERIFICA. La finestra indica COMPLETATO e le coordinate relative dopo il clic. Rimuovi il limite di cattura solo quando vuoi tornare a condividere lo schermo.
+### Calibrazione
+
+Per una prova con il modello scelto apri un secondo terminale nella radice del progetto. Avvia la finestra di prova con il pulsante in italiano.
+
+```powershell
+cargo run --locked -p kestrel-platform --example calibration -- --lang=it
+```
+
+In **Schermo e privacy → App privata** scegli **Kestrel Calibration** e premi **Imposta app**. Se la finestra manca, usa **Aggiorna elenco**. Controlla che la barra mostri `calibration.exe` e lascia visibile la finestra di prova.
+
+| Modalità | Richiesta | Risultato atteso |
+| --- | --- | --- |
+| **Guida** | «Indicami il centro di VERIFICA.» | Il mirino indica il pulsante. |
+| **Dry-Run** | «Simula un clic su VERIFICA.» | Il pulsante rimane invariato. |
+| **Drive Auto** | «Fai un solo clic su VERIFICA. Fermati quando leggi COMPLETATO.» | Il pulsante mostra COMPLETATO. Il titolo della finestra riporta le coordinate relative. |
+
+La finestra si chiude dopo otto minuti. La sua lingua è indipendente da quella di Kestrel. Se ometti `-- --lang=it`, le diciture sono **VERIFY** e **COMPLETED**. Usa **Rimuovi limite** solo quando vuoi tornare a condividere lo schermo.
 
 ## Licenza
 

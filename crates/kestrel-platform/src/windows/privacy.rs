@@ -1,6 +1,7 @@
 //! Windows OS-level privacy: `WDA_EXCLUDEFROMCAPTURE` for Kestrel's own
 //! overlay/HUD/settings windows + clipboard wipe on session exit.
 
+use kestrel_protocol::tr;
 use std::time::Duration;
 
 pub const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
@@ -24,7 +25,11 @@ unsafe extern "system" {
 /// Apply `WDA_EXCLUDEFROMCAPTURE` only to windows owned by this Kestrel process.
 pub fn exclude_window_from_capture(hwnd: isize) -> Result<(), String> {
     if hwnd == 0 {
-        return Err("null HWND".into());
+        return Err(tr!(
+            "Invalid window handle (HWND)",
+            "Identificatore di finestra (HWND) non valido"
+        )
+        .into());
     }
     let handle = hwnd as Hwnd;
     let mut pid = 0u32;
@@ -32,10 +37,14 @@ pub fn exclude_window_from_capture(hwnd: isize) -> Result<(), String> {
         let me = GetCurrentProcessId();
         GetWindowThreadProcessId(handle, &mut pid);
         if pid != me {
-            return Err("refusing to modify affinity of foreign window".into());
+            return Err(tr!(
+                "Kestrel can only change capture protection for its own windows.",
+                "Kestrel può modificare la protezione dalla cattura solo per le proprie finestre."
+            )
+            .into());
         }
         if SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE) == 0 {
-            return Err("SetWindowDisplayAffinity failed".into());
+            return Err(tr!("Cannot exclude this window from capture (SetWindowDisplayAffinity failed).", "Impossibile escludere questa finestra dalla cattura (SetWindowDisplayAffinity non riuscita).").into());
         }
     }
     Ok(())
@@ -51,11 +60,15 @@ pub fn clear_clipboard() -> Result<(), String> {
                 return if ok {
                     Ok(())
                 } else {
-                    Err("EmptyClipboard failed".into())
+                    Err(tr!(
+                        "Cannot clear the clipboard.",
+                        "Impossibile svuotare gli appunti."
+                    )
+                    .into())
                 };
             }
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Err("OpenClipboard busy".into())
+    Err(tr!("The clipboard is busy.", "Gli appunti sono in uso.").into())
 }

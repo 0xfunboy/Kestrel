@@ -5,12 +5,16 @@ use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 use base64::{Engine, engine::general_purpose::STANDARD};
+use kestrel_protocol::{tr, tr_format};
 use kestrel_safety::fs_security::{reject_symlink, write_private_file};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KestrelConfig {
+    /// Application messages and the default language for assistant replies.
+    /// Dictation can independently use a different language hint.
+    pub language: kestrel_protocol::Language,
     pub allow_cloud: bool,
     pub gemini_base_url: String,
     pub openai_compat_base_url: String,
@@ -63,6 +67,7 @@ pub struct KestrelConfig {
 impl Default for KestrelConfig {
     fn default() -> Self {
         Self {
+            language: kestrel_protocol::Language::English,
             allow_cloud: false,
             gemini_base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
             openai_compat_base_url: "http://127.0.0.1:11434/v1".into(),
@@ -86,7 +91,7 @@ impl Default for KestrelConfig {
             ],
             stt_model: "off".into(),
             stt_fallbacks: Vec::new(),
-            stt_language: "it".into(),
+            stt_language: "en".into(),
             microphone_device: String::new(),
             max_edge: 1024,
             jpeg_quality: 72,
@@ -128,10 +133,11 @@ impl KestrelConfig {
             || !(0.1..=1.0).contains(&self.risk_threshold)
             || self.display_id == 0
         {
-            return Err(
+            return Err(tr!(
+                "Invalid capture dimensions, quality, display, step limit or risk threshold",
                 "Dimensioni, qualità, schermo, numero di passi o soglia di rischio non validi"
-                    .into(),
-            );
+            )
+            .into());
         }
         for base in [&self.gemini_base_url, &self.openai_compat_base_url] {
             validate_base(base)?;
@@ -145,7 +151,11 @@ impl KestrelConfig {
                     || url::Host::parse(h).is_err()
             })
         {
-            return Err("Inserisci solo nomi host, senza protocollo, percorso o porta".into());
+            return Err(tr!(
+                "Enter hostnames only, without a scheme, path or port",
+                "Inserisci solo nomi host, senza protocollo, percorso o porta"
+            )
+            .into());
         }
         let planners = &[
             "gemini",
@@ -197,7 +207,8 @@ impl KestrelConfig {
             ),
         ] {
             if fallbacks.len() > 8 {
-                return Err(format!(
+                return Err(tr_format!(
+                    "You can specify up to 8 fallback models for {role}",
                     "Sono ammessi al massimo 8 modelli alternativi per {role}"
                 ));
             }
@@ -215,7 +226,8 @@ impl KestrelConfig {
                     || ((vendor.starts_with("gemini") || vendor == "google")
                         && gemini_model(model).is_err())
                 {
-                    return Err(format!(
+                    return Err(tr_format!(
+                        "Invalid {role} model. Use provider:model.",
                         "Modello {role} non valido. Usa il formato provider:modello."
                     ));
                 }
@@ -224,7 +236,7 @@ impl KestrelConfig {
         if self.microphone_device.len() > 1024
             || self.microphone_device.chars().any(char::is_control)
         {
-            return Err("Nome del microfono non valido".into());
+            return Err(tr!("Invalid microphone name", "Nome del microfono non valido").into());
         }
         if self.stt_language.len() > 32
             || !self
@@ -232,7 +244,11 @@ impl KestrelConfig {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         {
-            return Err("Codice lingua STT non valido".into());
+            return Err(tr!(
+                "Invalid transcription language code",
+                "Codice lingua STT non valido"
+            )
+            .into());
         }
         if self.app_notes.len() > 128
             || self
@@ -240,20 +256,29 @@ impl KestrelConfig {
                 .iter()
                 .any(|(app, note)| app.trim().is_empty() || app.len() > 256 || note.len() > 4096)
         {
-            return Err("Note non valide. Sono ammesse 128 app e 4096 byte per nota.".into());
+            return Err(tr!(
+                "Invalid notes. The limits are 128 apps and 4096 bytes per note.",
+                "Note non valide. Sono ammesse 128 app e 4096 byte per nota."
+            )
+            .into());
         }
         Ok(())
     }
 }
 
 pub(crate) fn validate_base(base: &str) -> Result<(), String> {
-    let url = url::Url::parse(base).map_err(|_| "URL base API non valido")?;
+    let url = url::Url::parse(base)
+        .map_err(|_| tr!("Invalid API base URL", "URL base API non valido"))?;
     if base.len() > 2048
         || !(base.starts_with("http://") || base.starts_with("https://"))
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Inserisci un URL base HTTP(S) senza parametri o frammenti".into());
+        return Err(tr!(
+            "Enter an HTTP(S) base URL without parameters or fragments",
+            "Inserisci un URL base HTTP(S) senza parametri o frammenti"
+        )
+        .into());
     }
     // A disabled provider can remain configured. The request boundary checks
     // cloud consent and the active host list again on every request.
@@ -269,7 +294,7 @@ pub(crate) fn gemini_model(name: &str) -> Result<&str, String> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         || matches!(bare, "." | "..")
     {
-        return Err("Modello Gemini non valido".into());
+        return Err(tr!("Invalid Gemini model", "Modello Gemini non valido").into());
     }
     Ok(bare)
 }
@@ -284,7 +309,11 @@ pub struct KestrelSecrets {
 fn validated_key(value: &str) -> Result<String, String> {
     let value = value.trim();
     if value.len() > 4096 || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("Formato della chiave API non valido".into());
+        return Err(tr!(
+            "Invalid API key format",
+            "Formato della chiave API non valido"
+        )
+        .into());
     }
     Ok(value.to_string())
 }
@@ -315,7 +344,8 @@ impl KestrelSecrets {
                 None if !old_key.is_empty()
                     && from.trim_end_matches('/') != to.trim_end_matches('/') =>
                 {
-                    Err(format!(
+                    Err(tr_format!(
+                        "The {label} endpoint changed. Re-enter the key or select the checkbox to remove it.",
                         "Indirizzo {label} cambiato. Reinserisci la chiave o seleziona la casella per eliminarla."
                     ))
                 }
@@ -404,14 +434,22 @@ fn check_local_path(path: &Path) -> Result<(), String> {
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err("Choose an absolute local path".into());
+        return Err(tr!(
+            "Choose an absolute local path",
+            "Scegli un percorso locale assoluto"
+        )
+        .into());
     }
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
         if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
         {
-            return Err("Only local drive paths are supported".into());
+            return Err(tr!(
+                "Only local drive paths are supported",
+                "Sono supportati solo i percorsi su unità locali"
+            )
+            .into());
         }
     }
     for parent in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
@@ -427,16 +465,35 @@ fn read_local(path: &Path) -> Result<Option<String>, String> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Cannot open {}: {e}", path.display())),
+        Err(e) => {
+            return Err(tr_format!(
+                "Cannot open {}: {e}",
+                "Impossibile aprire {}: {e}",
+                path.display()
+            ));
+        }
     };
     if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("Settings must be a regular file".into());
+        return Err(tr!(
+            "Settings must be a regular file",
+            "Le impostazioni devono essere in un file normale"
+        )
+        .into());
     }
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_string(&mut raw)
-        .map_err(|_| "Cannot read UTF-8 settings")?;
+        .map_err(|_| {
+            tr!(
+                "Cannot read UTF-8 settings",
+                "Impossibile leggere le impostazioni in UTF-8"
+            )
+        })?;
     if raw.len() as u64 > MAX_CONFIG_BYTES {
-        return Err("Settings file too large".into());
+        return Err(tr!(
+            "Settings file too large",
+            "File di impostazioni troppo grande"
+        )
+        .into());
     }
     Ok(Some(raw.trim_start_matches('\u{feff}').to_owned()))
 }
@@ -445,7 +502,10 @@ fn read_local(path: &Path) -> Result<Option<String>, String> {
 /// a profile or process environment key on app startup.
 pub fn import_gemrouter_dir(dir: &Path) -> Result<(KestrelConfig, KestrelSecrets), String> {
     let path = dir.join(".env.gemrouter");
-    let raw = read_local(&path)?.ok_or("File .env.gemrouter assente nella cartella selezionata")?;
+    let raw = read_local(&path)?.ok_or(tr!(
+        ".env.gemrouter is missing from the selected folder",
+        "File .env.gemrouter assente nella cartella selezionata"
+    ))?;
     let mut values = BTreeMap::new();
     for line in raw.lines() {
         let line = line.trim();
@@ -466,21 +526,27 @@ pub fn import_gemrouter_dir(dir: &Path) -> Result<(KestrelConfig, KestrelSecrets
             value
         };
         if values.insert(key, value).is_some() {
-            return Err(format!("Duplicate {key} in .env.gemrouter"));
+            return Err(tr_format!(
+                "Duplicate {key} in .env.gemrouter",
+                "Chiave {key} duplicata in .env.gemrouter"
+            ));
         }
     }
     let base = values
         .get("FREEFALL_GEMINI_BASE_URL")
         .filter(|s| s.starts_with("https://"))
-        .ok_or("Indirizzo HTTPS FREEFALL_GEMINI_BASE_URL mancante")?;
+        .ok_or(tr!(
+            "Missing HTTPS endpoint for FREEFALL_GEMINI_BASE_URL",
+            "Indirizzo HTTPS FREEFALL_GEMINI_BASE_URL mancante"
+        ))?;
     validate_base(base)?;
     let key = validated_key(
         values
             .get("GEMINI_API_KEY")
-            .ok_or("GEMINI_API_KEY mancante")?,
+            .ok_or(tr!("Missing GEMINI_API_KEY", "GEMINI_API_KEY mancante"))?,
     )?;
     if key.is_empty() {
-        return Err("GEMINI_API_KEY mancante".into());
+        return Err(tr!("Missing GEMINI_API_KEY", "GEMINI_API_KEY mancante").into());
     }
     let cfg = gemrouter_profile(base);
     cfg.validate()?;
@@ -522,7 +588,10 @@ fn user_protection(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     };
 
     let input = CRYPT_INTEGER_BLOB {
-        cbData: bytes.len().try_into().map_err(|_| "Settings too large")?,
+        cbData: bytes
+            .len()
+            .try_into()
+            .map_err(|_| tr!("Settings too large", "Impostazioni troppo grandi"))?,
         pbData: bytes.as_ptr().cast_mut(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
@@ -551,9 +620,11 @@ fn user_protection(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
             )
         };
         if ok == 0 || output.pbData.is_null() {
-            return Err(
-                "Windows DPAPI non ha potuto elaborare le chiavi per questo account".into(),
-            );
+            return Err(tr!(
+                "Windows DPAPI could not process the keys for this account",
+                "Windows DPAPI non ha potuto elaborare le chiavi per questo account"
+            )
+            .into());
         }
         let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         LocalFree(output.pbData.cast());
@@ -568,7 +639,11 @@ fn encode_settings(cfg: &KestrelConfig, secrets: &KestrelSecrets) -> Result<Stri
         None
     } else {
         #[cfg(not(windows))]
-        return Err("Persisting API keys requires Windows DPAPI".into());
+        return Err(tr!(
+            "Persisting API keys requires Windows DPAPI",
+            "Per salvare le chiavi API serve Windows DPAPI"
+        )
+        .into());
         #[cfg(windows)]
         {
             let keys = BoundKeys {
@@ -581,7 +656,8 @@ fn encode_settings(cfg: &KestrelConfig, secrets: &KestrelSecrets) -> Result<Stri
                     validated_key(&secrets.openai_compat_api_key)?,
                 ),
             };
-            let data = serde_json::to_vec(&keys).map_err(|_| "Cannot encode keys")?;
+            let data = serde_json::to_vec(&keys)
+                .map_err(|_| tr!("Cannot encode keys", "Impossibile codificare le chiavi"))?;
             Some(STANDARD.encode(user_protection(&data, true)?))
         }
     };
@@ -592,9 +668,14 @@ fn encode_settings(cfg: &KestrelConfig, secrets: &KestrelSecrets) -> Result<Stri
             protected,
         }),
     };
-    let text = toml::to_string_pretty(&stored).map_err(|_| "Cannot serialize settings")?;
+    let text = toml::to_string_pretty(&stored).map_err(|_| {
+        tr!(
+            "Cannot serialize settings",
+            "Impossibile serializzare le impostazioni"
+        )
+    })?;
     if text.len() as u64 > MAX_CONFIG_BYTES {
-        return Err("Settings too large".into());
+        return Err(tr!("Settings too large", "Impostazioni troppo grandi").into());
     }
     Ok(text)
 }
@@ -603,8 +684,12 @@ fn decode_settings(raw: &str) -> Result<(KestrelConfig, KestrelSecrets), String>
     let StoredSettings {
         mut config,
         credentials,
-    } = toml::from_str(raw)
-        .map_err(|_| "File config.toml non valido. Verifica le impostazioni di Kestrel.")?;
+    } = toml::from_str(raw).map_err(|_| {
+        tr!(
+            "Invalid config.toml. Check your Kestrel settings.",
+            "File config.toml non valido. Verifica le impostazioni di Kestrel."
+        )
+    })?;
     config.validate()?;
     let mut secrets = KestrelSecrets::default();
     let Some(credentials) = credentials else {
@@ -616,21 +701,32 @@ fn decode_settings(raw: &str) -> Result<(KestrelConfig, KestrelSecrets), String>
         return Ok((config, secrets));
     };
     if credentials.version != 1 {
-        return Err("Unknown credentials format".into());
+        return Err(tr!(
+            "Unknown credentials format",
+            "Formato delle credenziali sconosciuto"
+        )
+        .into());
     }
     if let Some(value) = credentials.protected {
         #[cfg(not(windows))]
         {
             let _ = value;
-            return Err("These settings require Windows DPAPI".into());
+            return Err(tr!(
+                "These settings require Windows DPAPI",
+                "Queste impostazioni richiedono Windows DPAPI"
+            )
+            .into());
         }
         #[cfg(windows)]
         {
-            let bytes = STANDARD
-                .decode(value)
-                .map_err(|_| "Invalid protected credential data")?;
+            let bytes = STANDARD.decode(value).map_err(|_| {
+                tr!(
+                    "Invalid protected credential data",
+                    "Credenziali protette non valide"
+                )
+            })?;
             let keys: BoundKeys = serde_json::from_slice(&user_protection(&bytes, false)?)
-                .map_err(|_| "Invalid credential data")?;
+                .map_err(|_| tr!("Invalid credential data", "Credenziali non valide"))?;
             // Editing config.toml outside the app must never retarget a key.
             if keys.gemini.0 == config.gemini_base_url {
                 secrets.gemini_api_key = validated_key(&keys.gemini.1)?;
@@ -689,6 +785,21 @@ mod tests {
         );
         assert_eq!(gr.decider_model, "gemini-decision:gemini-decision-2");
         assert_eq!(gr.live_model, "gemini-live:gemini-4-live");
+    }
+
+    #[test]
+    fn ui_language_defaults_to_english_and_is_independent_of_dictation() {
+        use kestrel_protocol::Language;
+        let (mut cfg, keys) = decode_settings("stt_language = 'it'").unwrap();
+        assert_eq!(cfg.language, Language::English);
+        assert_eq!(cfg.stt_language, "it");
+        cfg.language = Language::Italian;
+        cfg.stt_language = "en".into();
+        let saved = encode_settings(&cfg, &keys).unwrap();
+        let (restored, _) = decode_settings(&saved).unwrap();
+        assert_eq!(restored.language, Language::Italian);
+        assert_eq!(restored.stt_language, "en");
+        assert_eq!(KestrelConfig::default().stt_language, "en");
     }
 
     #[test]

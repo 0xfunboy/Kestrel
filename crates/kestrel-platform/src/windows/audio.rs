@@ -1,6 +1,7 @@
 //! WASAPI streams are owned and dropped on their worker threads. Stop first
 //! invalidates the callbacks, so delayed startup cannot revive an old session.
 
+use kestrel_protocol::{tr, tr_format};
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
@@ -36,11 +37,14 @@ impl Drop for Worker {
 
 fn play(stream: Stream, stop: &AtomicBool) -> Result<Stream, String> {
     if stop.load(Ordering::Acquire) {
-        return Err("audio startup cancelled".into());
+        return Err(tr!("Audio startup cancelled.", "Avvio audio annullato.").into());
     }
-    stream
-        .play()
-        .map_err(|e| format!("audio playback or recording unavailable: {e}"))?;
+    stream.play().map_err(|e| {
+        tr_format!(
+            "Audio playback or recording is unavailable ({e})",
+            "Riproduzione o registrazione audio non disponibile ({e})"
+        )
+    })?;
     Ok(stream)
 }
 
@@ -93,12 +97,21 @@ impl WasapiAudio {
                     }
                 }
             })
-            .map_err(|e| format!("spawn mic thread: {e}"))?;
+            .map_err(|e| {
+                tr_format!(
+                    "Cannot start the microphone worker ({e})",
+                    "Impossibile avviare il microfono ({e})"
+                )
+            })?;
         match status.recv_timeout(Duration::from_secs(5)) {
             Ok(ready) => ready,
             Err(_) => {
                 startup.store(true, Ordering::Release);
-                Err("microphone initialization failed or timed out".into())
+                Err(tr!(
+                    "The microphone failed to start or timed out.",
+                    "Il microfono non si è avviato o non ha risposto in tempo."
+                )
+                .into())
             }
         }
     }
@@ -125,12 +138,24 @@ impl WasapiAudio {
                 .spawn(move || {
                     match speaker(buffer, stop.clone()).and_then(|s| play(s, &stop)) {
                         Ok(stream) => run(stream, &stop),
-                        Err(e) => tracing::warn!("speaker unavailable: {e}"),
+                        Err(e) => tracing::warn!(
+                            "{}",
+                            tr_format!(
+                                "Audio output is unavailable ({e})",
+                                "Uscita audio non disponibile ({e})"
+                            )
+                        ),
                     }
                     stop.store(true, Ordering::Release);
                 });
             if let Err(e) = result {
-                tracing::warn!("cannot start speaker: {e}");
+                tracing::warn!(
+                    "{}",
+                    tr_format!(
+                        "Cannot start audio playback ({e})",
+                        "Impossibile avviare la riproduzione audio ({e})"
+                    )
+                );
                 return;
             }
             *current = Some((worker, queue));
@@ -148,9 +173,16 @@ impl WasapiAudio {
 
     pub fn speaker_pending(&self) -> Result<bool, String> {
         let state = self.speaker.lock().unwrap();
-        let (worker, queue) = state.as_ref().ok_or("Uscita audio non avviata")?;
+        let (worker, queue) = state.as_ref().ok_or(tr!(
+            "Audio output has not started.",
+            "Uscita audio non avviata"
+        ))?;
         if worker.0.load(Ordering::Acquire) {
-            return Err("Il dispositivo di uscita non risponde".into());
+            return Err(tr!(
+                "The output device is not responding.",
+                "Il dispositivo di uscita non risponde"
+            )
+            .into());
         }
         Ok(!queue.lock().unwrap().is_empty())
     }
@@ -171,7 +203,12 @@ pub fn test_tone() -> Vec<i16> {
 pub fn list_microphones() -> Result<Vec<String>, String> {
     let mut names: Vec<_> = cpal::default_host()
         .input_devices()
-        .map_err(|_| "Impossibile leggere i microfoni disponibili")?
+        .map_err(|_| {
+            tr!(
+                "Cannot list available microphones.",
+                "Impossibile leggere i microfoni disponibili"
+            )
+        })?
         .filter_map(|d| d.name().ok())
         .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
         .collect();
@@ -183,21 +220,32 @@ pub fn list_microphones() -> Result<Vec<String>, String> {
 fn input_device(name: &str) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
     if name.is_empty() {
-        return host
-            .default_input_device()
-            .ok_or("Nessun microfono predefinito disponibile".into());
+        return host.default_input_device().ok_or(
+            tr!(
+                "No default microphone is available.",
+                "Nessun microfono predefinito disponibile"
+            )
+            .into(),
+        );
     }
     let mut matching = host
         .input_devices()
-        .map_err(|_| "Impossibile leggere i dispositivi di ingresso")?
+        .map_err(|_| {
+            tr!(
+                "Cannot list audio input devices.",
+                "Impossibile leggere i dispositivi di ingresso"
+            )
+        })?
         .filter(|d| d.name().as_deref().ok() == Some(name));
     let device = matching.next().ok_or(
-        "Microfono selezionato non disponibile. Ricollegalo o cambialo in Modelli e voce.",
+        tr!("The selected microphone is unavailable. Reconnect it or choose another one in Models and voice.", "Microfono selezionato non disponibile. Ricollegalo o cambialo in Modelli e voce."),
     )?;
     if matching.next().is_some() {
-        return Err(
-            "Ci sono più microfoni con questo nome. Seleziona il predefinito di Windows.".into(),
-        );
+        return Err(tr!(
+            "Several microphones have this name. Select the Windows default.",
+            "Ci sono più microfoni con questo nome. Seleziona il predefinito di Windows."
+        )
+        .into());
     }
     Ok(device)
 }
@@ -208,22 +256,35 @@ fn microphone(
     stop: Arc<AtomicBool>,
 ) -> Result<Stream, String> {
     let device = input_device(device_name)?;
-    let cfg = device
-        .default_input_config()
-        .map_err(|e| format!("mic config failed: {e}"))?;
+    let cfg = device.default_input_config().map_err(|e| {
+        tr_format!(
+            "Cannot read the microphone configuration ({e})",
+            "Impossibile leggere la configurazione del microfono ({e})"
+        )
+    })?;
     let format = cfg.sample_format();
     let config: cpal::StreamConfig = cfg.into();
     let channels = config.channels as usize;
     let rate = config.sample_rate.0;
     if channels == 0 || rate == 0 {
-        return Err("invalid microphone config".into());
+        return Err(tr!(
+            "Invalid microphone configuration",
+            "Configurazione del microfono non valida"
+        )
+        .into());
     }
     let mut resampler = Resampler::default();
     let on_error = {
         let stop = stop.clone();
         move |err| {
             stop.store(true, Ordering::Release);
-            tracing::warn!("mic stream error: {err}");
+            tracing::warn!(
+                "{}",
+                tr_format!(
+                    "Microphone stream error ({err})",
+                    "Errore nel flusso audio del microfono ({err})"
+                )
+            );
         }
     };
     macro_rules! input {
@@ -249,9 +310,19 @@ fn microphone(
         SampleFormat::F32 => input!(f32),
         SampleFormat::I16 => input!(i16),
         SampleFormat::I32 => input!(i32),
-        _ => return Err(format!("unsupported microphone format {format:?}")),
+        _ => {
+            return Err(tr_format!(
+                "Unsupported microphone format {format:?}",
+                "Formato del microfono non supportato ({format:?})"
+            ));
+        }
     }
-    .map_err(|e| format!("build mic stream failed: {e}"))
+    .map_err(|e| {
+        tr_format!(
+            "Cannot create the microphone stream ({e})",
+            "Impossibile creare il flusso audio del microfono ({e})"
+        )
+    })
 }
 
 // Keep the fractional source position across callbacks. Rounding each packet
@@ -291,24 +362,38 @@ impl Resampler {
 }
 
 fn speaker(queue: Queue, stop: Arc<AtomicBool>) -> Result<Stream, String> {
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or("no speaker device found")?;
-    let cfg = device
-        .default_output_config()
-        .map_err(|e| format!("speaker config: {e}"))?;
+    let device = cpal::default_host().default_output_device().ok_or(tr!(
+        "No audio output device found.",
+        "Nessun dispositivo di uscita audio trovato."
+    ))?;
+    let cfg = device.default_output_config().map_err(|e| {
+        tr_format!(
+            "Cannot read the audio output configuration ({e})",
+            "Impossibile leggere la configurazione dell’uscita audio ({e})"
+        )
+    })?;
     let format = cfg.sample_format();
     let config: cpal::StreamConfig = cfg.into();
     let channels = config.channels as usize;
     let rate = config.sample_rate.0;
     if channels == 0 || rate == 0 {
-        return Err("invalid speaker config".into());
+        return Err(tr!(
+            "Invalid audio output configuration",
+            "Configurazione dell’uscita audio non valida"
+        )
+        .into());
     }
     let on_error = {
         let stop = stop.clone();
         move |err| {
             stop.store(true, Ordering::Release);
-            tracing::warn!("speaker stream error: {err}");
+            tracing::warn!(
+                "{}",
+                tr_format!(
+                    "Audio output stream error ({err})",
+                    "Errore nel flusso audio in uscita ({err})"
+                )
+            );
         }
     };
     let mut phase = 0_u64;
@@ -333,9 +418,19 @@ fn speaker(queue: Queue, stop: Arc<AtomicBool>) -> Result<Stream, String> {
         SampleFormat::F32 => output!(f32),
         SampleFormat::I16 => output!(i16),
         SampleFormat::I32 => output!(i32),
-        _ => return Err(format!("unsupported speaker format {format:?}")),
+        _ => {
+            return Err(tr_format!(
+                "Unsupported audio output format {format:?}",
+                "Formato dell’uscita audio non supportato ({format:?})"
+            ));
+        }
     }
-    .map_err(|e| format!("build speaker stream: {e}"))
+    .map_err(|e| {
+        tr_format!(
+            "Cannot create the audio output stream ({e})",
+            "Impossibile creare il flusso audio in uscita ({e})"
+        )
+    })
 }
 
 fn render<T: SizedSample + FromSample<f32>>(

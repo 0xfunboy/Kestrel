@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStringExt;
 
 use std::sync::Mutex;
 
-use kestrel_protocol::{DisplayInfo, ProcessIdentity, WindowSummary};
+use kestrel_protocol::{DisplayInfo, ProcessIdentity, WindowSummary, tr, tr_format};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -199,8 +199,12 @@ pub(super) fn visible_windows(
 
     let mut out = (Vec::new(), titles, target_pid);
     unsafe {
-        EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize))
-            .map_err(|e| format!("cannot enumerate visible windows: {e}"))?;
+        EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize)).map_err(|e| {
+            tr_format!(
+                "Cannot list visible windows ({e})",
+                "Impossibile elencare le finestre visibili ({e})"
+            )
+        })?;
     }
     Ok(out.0)
 }
@@ -220,12 +224,20 @@ pub(super) fn sort_front_to_back(
     masks: &mut Vec<[f64; 4]>,
 ) -> Result<(), String> {
     let mut order = HashMap::new();
-    let mut current =
-        unsafe { GetTopWindow(None) }.map_err(|_| "Ordine finestre non disponibile")?;
+    let mut current = unsafe { GetTopWindow(None) }.map_err(|_| {
+        tr!(
+            "Cannot determine the window order.",
+            "Ordine finestre non disponibile"
+        )
+    })?;
     loop {
         let rank = order.len();
         if rank >= 32_768 || order.insert(current.0 as isize, rank).is_some() {
-            return Err("Ordine finestre instabile. Richiedi una nuova cattura.".into());
+            return Err(tr!(
+                "The window order changed. Capture the screen again.",
+                "Ordine finestre instabile. Richiedi una nuova cattura."
+            )
+            .into());
         }
         let Ok(next) = (unsafe { GetWindow(current, GW_HWNDNEXT) }) else {
             break;
@@ -301,9 +313,19 @@ impl WindowToken {
             || unsafe { IsIconic(hwnd).as_bool() }
             || is_cloaked(hwnd)
         {
-            return Err("target window is sensitive, unavailable or changed".into());
+            return Err(tr!(
+                "The target window is protected, unavailable or has changed.",
+                "La finestra di destinazione è protetta, non disponibile o è cambiata."
+            )
+            .into());
         }
-        window_rect(hwnd).ok_or_else(|| "target has no visible area".into())
+        window_rect(hwnd).ok_or_else(|| {
+            tr!(
+                "The target window has no visible area.",
+                "La finestra di destinazione non ha un’area visibile."
+            )
+            .into()
+        })
     }
 
     pub fn is_foreground(self) -> bool {
@@ -324,7 +346,11 @@ impl WindowToken {
         {
             return Ok(());
         }
-        Err("focus changed; select the target window and try again".into())
+        Err(tr!(
+            "Focus changed. Select the target window and try again.",
+            "Il focus è cambiato. Seleziona la finestra di destinazione e riprova."
+        )
+        .into())
     }
 }
 

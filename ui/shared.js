@@ -1,3 +1,5 @@
+import { setLanguage } from "./i18n.js";
+
 export const $ = (id) => document.getElementById(id);
 export const invoke = async (command, args) => window.__TAURI__.core.invoke(command, args);
 export const planner = (config) =>
@@ -8,7 +10,9 @@ export async function connect(handlers, initialize) {
   await Promise.all(Object.entries(handlers).map(([name, callback]) =>
     window.__TAURI__.event.listen("kestrel:" + name, ({ payload }) => callback(payload))
   ));
-  await initialize(await invoke("get_status"));
+  const snapshot = await invoke("get_status");
+  setLanguage(snapshot.config?.language);
+  await initialize(snapshot);
   document.documentElement.dataset.ready = "true";
 }
 

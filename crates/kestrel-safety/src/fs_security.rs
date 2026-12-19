@@ -4,6 +4,7 @@
 //!   rejects symlinks/reparse points.
 //! - Unix (Linux/macOS): rejects symlinks and sets `0o700` (dir) / `0o600` (file).
 
+use kestrel_protocol::{tr, tr_format};
 use std::io::Write;
 use std::path::Path;
 
@@ -11,18 +12,32 @@ pub fn reject_symlink(path: &Path) -> Result<(), String> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("cannot inspect {}: {e}", path.display())),
+        Err(e) => {
+            return Err(tr_format!(
+                "Cannot inspect {} ({e})",
+                "Impossibile verificare {} ({e})",
+                path.display()
+            ));
+        }
     };
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(format!("refusing reparse point at {}", path.display()));
+            return Err(tr_format!(
+                "Blocked a reparse point at {}",
+                "Punto di analisi bloccato in {}",
+                path.display()
+            ));
         }
     }
     if meta.file_type().is_symlink() {
-        return Err(format!("refusing symlink at {}", path.display()));
+        return Err(tr_format!(
+            "Blocked a symbolic link at {}",
+            "Collegamento simbolico bloccato in {}",
+            path.display()
+        ));
     }
     Ok(())
 }
@@ -90,7 +105,11 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
     let sid_str = unsafe {
         let mut token = ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err("OpenProcessToken failed".into());
+            return Err(tr!(
+                "OpenProcessToken failed",
+                "Impossibile aprire il token del processo con OpenProcessToken"
+            )
+            .into());
         }
         let mut needed: u32 = 0;
         let _ = GetTokenInformation(token, TOKEN_USER, ptr::null_mut(), 0, &mut needed);
@@ -105,12 +124,20 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
         );
         CloseHandle(token);
         if ok == 0 {
-            return Err("GetTokenInformation(TokenUser) failed".into());
+            return Err(tr!(
+                "GetTokenInformation(TokenUser) failed",
+                "Impossibile leggere l’utente del token con GetTokenInformation"
+            )
+            .into());
         }
         let sid_ptr = *(buf.as_ptr() as *const *mut core::ffi::c_void);
         let mut wstr: *mut u16 = ptr::null_mut();
         if ConvertSidToStringSidW(sid_ptr, &mut wstr) == 0 || wstr.is_null() {
-            return Err("ConvertSidToStringSidW failed".into());
+            return Err(tr!(
+                "ConvertSidToStringSidW failed",
+                "Impossibile convertire il SID con ConvertSidToStringSidW"
+            )
+            .into());
         }
         let mut len = 0usize;
         while *wstr.add(len) != 0 {
@@ -138,7 +165,7 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
             ptr::null_mut(),
         ) == 0
         {
-            return Err("ConvertStringSecurityDescriptorToSecurityDescriptorW failed".into());
+            return Err(tr!("ConvertStringSecurityDescriptorToSecurityDescriptorW failed", "Impossibile convertire il descrittore di sicurezza con ConvertStringSecurityDescriptorToSecurityDescriptorW").into());
         }
         let mut present = 0i32;
         let mut dacl = ptr::null_mut();
@@ -146,7 +173,11 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
         let got = GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
         if got == 0 || present == 0 || dacl.is_null() {
             LocalFree(sd);
-            return Err("GetSecurityDescriptorDacl failed".into());
+            return Err(tr!(
+                "GetSecurityDescriptorDacl failed",
+                "Impossibile leggere le autorizzazioni con GetSecurityDescriptorDacl"
+            )
+            .into());
         }
         let err = SetNamedSecurityInfoW(
             path_w.as_ptr(),
@@ -159,7 +190,10 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
         );
         LocalFree(sd);
         if err != 0 {
-            return Err(format!("SetNamedSecurityInfoW failed (code {err})"));
+            return Err(tr_format!(
+                "SetNamedSecurityInfoW failed (code {err})",
+                "Impossibile applicare le autorizzazioni con SetNamedSecurityInfoW (codice {err})"
+            ));
         }
     }
     Ok(())
@@ -170,14 +204,28 @@ pub fn harden_private_path(path: &Path, is_dir: bool) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     reject_symlink(path)?;
     let mode = if is_dir { 0o700 } else { 0o600 };
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-        .map_err(|e| format!("chmod {}: {e}", path.display()))
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|e| {
+        tr_format!(
+            "Cannot change permissions on {} ({e})",
+            "Impossibile modificare le autorizzazioni di {} ({e})",
+            path.display()
+        )
+    })
 }
 
 pub fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("missing private directory")?;
+    let parent = path.parent().ok_or(tr!(
+        "Missing private directory",
+        "Cartella privata mancante"
+    ))?;
     reject_symlink(parent)?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| {
+        tr_format!(
+            "Cannot create directory {} ({e})",
+            "Impossibile creare la cartella {} ({e})",
+            parent.display()
+        )
+    })?;
     harden_private_path(parent, true)?;
     reject_symlink(path)?;
     // Never truncate the previous settings or follow a pre-existing hard link.
@@ -189,14 +237,30 @@ pub fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), String> {
         .unwrap_or_default()
         .as_nanos();
     let tmp = parent.join(format!(".kestrel-{}-{stamp}-{n}.tmp", std::process::id()));
-    let mut file = std::fs::File::create_new(&tmp).map_err(|e| format!("create settings: {e}"))?;
+    let mut file = std::fs::File::create_new(&tmp).map_err(|e| {
+        tr_format!(
+            "Cannot create the settings file ({e})",
+            "Impossibile creare il file delle impostazioni ({e})"
+        )
+    })?;
     let result = (|| {
         harden_private_path(&tmp, false)?;
         file.write_all(contents)
             .and_then(|_| file.sync_all())
-            .map_err(|e| format!("flush settings: {e}"))?;
+            .map_err(|e| {
+                tr_format!(
+                    "Cannot save settings to disk ({e})",
+                    "Impossibile salvare le impostazioni su disco ({e})"
+                )
+            })?;
         drop(file);
-        std::fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| {
+            tr_format!(
+                "Cannot replace {} ({e})",
+                "Impossibile sostituire {} ({e})",
+                path.display()
+            )
+        })
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(tmp);

@@ -1,17 +1,28 @@
 import { $, connect, invoke, planner, visibleText } from "./shared.js";
+import { localize, t } from "./i18n.js";
 
-const modes = {
-  "dry-run": "Simula le azioni senza usare mouse e tastiera.",
-  guide: "Mostra indicazioni sullo schermo senza eseguire azioni.",
-  drive: "Drive automatico usa mouse e tastiera. Chiede conferma per azioni sensibili o dubbie.",
-  background: "Invia azioni all’app privata dopo la tua conferma."
-};
 const modeButtons = [...$("modeSelect").querySelectorAll("button")];
-const phases = {
-  idle: "Pronto", listening: "In ascolto", thinking: "Analisi…",
-  working: "Esecuzione", "waiting-confirm": "In attesa", paused: "Fermo",
-  error: "Errore", done: "Completato"
-};
+let modes;
+let phases;
+function localizeBar(code) {
+  localize(code);
+  modes = {
+    "dry-run": t("Simulate actions without using the mouse or keyboard.", "Simula le azioni senza usare mouse e tastiera."),
+    guide: t("Show guidance on screen without taking action.", "Mostra indicazioni sullo schermo senza eseguire azioni."),
+    drive: t("Drive uses the mouse and keyboard automatically. It asks for confirmation for sensitive or uncertain actions.", "Drive automatico usa mouse e tastiera. Chiede conferma per azioni sensibili o dubbie."),
+    background: t("Send actions to the private app after you approve them.", "Invia azioni all’app privata dopo la tua conferma.")
+  };
+  phases = {
+    idle: t("Ready", "Pronto"), listening: t("Listening", "In ascolto"), thinking: t("Thinking…", "Analisi…"),
+    working: t("Working", "Esecuzione"), "waiting-confirm": t("Waiting", "In attesa"), paused: t("Paused", "Fermo"),
+    error: t("Error", "Errore"), done: t("Done", "Completato")
+  };
+  for (const button of modeButtons) {
+    button.title = modes[button.value];
+    button.setAttribute("aria-description", button.title);
+  }
+}
+
 let status;
 let phase = "idle";
 let sending = false;
@@ -29,17 +40,17 @@ function render() {
   const acting = mode === "drive" || mode === "background";
   const micEnabled = config.stt_model && config.stt_model !== "off";
   const hotkeys = status.monitor_available;
-  $("phase").textContent = prompt ? "Conferma" : ptt ? phases.listening
-    : locked ? (phase === "idle" ? "Avvio…" : phases[phase]) : phase === "paused" ? "Fermo" : "Pronto";
+  $("phase").textContent = prompt ? t("Confirm", "Conferma") : ptt ? phases.listening
+    : locked ? (phase === "idle" ? t("Starting…", "Avvio…") : phases[phase]) : phase === "paused" ? phases.paused : phases.idle;
   $("phase").dataset.busy = locked;
-  $("scope").textContent = private_app ? visibleText(private_app) : "Schermo " + config.display_id;
-  $("cloud").textContent = config.allow_cloud ? "Cloud attivo" : "Solo locale";
+  $("scope").textContent = private_app ? visibleText(private_app) : t("Display ", "Schermo ") + config.display_id;
+  $("cloud").textContent = config.allow_cloud ? t("Cloud on", "Cloud attivo") : t("Local only", "Solo locale");
   $("cloud").dataset.tone = config.allow_cloud ? "warning" : "success";
   $("scope").closest(".context").title = $("scope").textContent + " · " + $("cloud").textContent;
-  $("cmdInput").placeholder = live ? "Scrivi nella sessione Live…" :
-    locked ? "Richiesta in corso…" : "Chiedi a Kestrel…";
+  $("cmdInput").placeholder = live ? t("Type in the Live session…", "Scrivi nella sessione Live…") :
+    locked ? t("Request in progress…", "Richiesta in corso…") : t("Ask Kestrel…", "Chiedi a Kestrel…");
   $("cmdInput").disabled = !!prompt || (!live && locked) || switching;
-  $("cmdInput").title = "Modello · " + planner(config);
+  $("cmdInput").title = t("Model · ", "Modello · ") + planner(config);
   $("sendBtn").disabled = $("cmdInput").disabled || sending || !$("cmdInput").value.trim();
   $("modeSelect").dataset.acting = acting;
   for (const button of modeButtons) {
@@ -50,12 +61,12 @@ function render() {
   }
   $("liveBtn").disabled = !!prompt || startingLive || switching || sending || (!live && locked);
   $("liveBtn").setAttribute("aria-pressed", String(live));
-  $("liveBtn").title = live ? "Termina Gemini Live" : "Condividi microfono e schermo con Gemini Live";
+  $("liveBtn").title = live ? t("End Gemini Live", "Termina Gemini Live") : t("Share microphone and screen with Gemini Live", "Condividi microfono e schermo con Gemini Live");
   $("pttBtn").disabled = !!prompt || live || switching || startingLive || sending || (busy && !ptt && !hold);
   $("pttBtn").setAttribute("aria-pressed", String(ptt));
-  $("pttBtn").title = micEnabled ? "Tieni premuto per parlare" + (hotkeys ? " (Ctrl+Spazio)" : "")
-    : "Configura la trascrizione in Impostazioni";
-  $("stopBtn").title = "Ferma tutto" + (hotkeys ? " (Esc × 2)" : "");
+  $("pttBtn").title = micEnabled ? t("Hold to talk", "Tieni premuto per parlare") + (hotkeys ? t(" (Ctrl+Space)", " (Ctrl+Spazio)") : "")
+    : t("Set up transcription in Settings", "Configura la trascrizione in Impostazioni");
+  $("stopBtn").title = t("Stop everything", "Ferma tutto") + (hotkeys ? " (Esc × 2)" : "");
   $("hideBtn").disabled = locked;
   $("settingsBtn").disabled = !!prompt;
 }
@@ -76,7 +87,7 @@ function fit() {
   if (hudHeight === next) return;
   hudHeight = next;
   invoke("resize_hud", { height: next }).catch((error) => {
-    $("phase").textContent = "Errore finestra";
+    $("phase").textContent = t("Window error", "Errore finestra");
     $("phase").title = String(error);
   });
 }
@@ -164,7 +175,7 @@ async function toggleLive() {
 function startHold(pointerId) {
   if (hold || $("pttBtn").disabled || status.ptt_active) return;
   if (status.config.stt_model === "off" || !status.config.stt_model) {
-    show("Per parlare, imposta un modello di trascrizione in Impostazioni → Modelli e voce.");
+    show(t("To talk, set a transcription model in Settings → Models and voice.", "Per parlare, imposta un modello di trascrizione in Impostazioni → Modelli e voce."));
     return;
   }
   if (pointerId !== null) $("pttBtn").setPointerCapture(pointerId);
@@ -253,7 +264,7 @@ function requestConfirmation(req) {
   prompt = { id: req.id, expires, timer: setInterval(tick, 250) };
   $("confirmCmd").textContent = visibleText(req.command);
   $("confirmReason").textContent = visibleText(req.reason) +
-    (typeof req.risk === "number" ? " · Rischio stimato " + Math.round(req.risk * 100) + "%" : "");
+    (typeof req.risk === "number" ? t(" · Estimated risk ", " · Rischio stimato ") + Math.round(req.risk * 100) + "%" : "");
   $("confirmError").textContent = "";
   const selected = modeButtons.find((button) => button.value === status.mode);
   $("confirmTarget").textContent = selected.textContent.trim() + " · " + $("scope").textContent;
@@ -270,8 +281,6 @@ function requestConfirmation(req) {
 $("command").addEventListener("submit", submit);
 $("cmdInput").addEventListener("input", render);
 for (const [index, button] of modeButtons.entries()) {
-  button.title = modes[button.value];
-  button.setAttribute("aria-description", button.title);
   button.addEventListener("click", () => changeMode(button));
   // Browsing the toolbar with arrows must never enable desktop control.
   button.addEventListener("keydown", (event) => {
@@ -355,9 +364,10 @@ connect({
 }, applyStatus).catch(fail);
 
 function applyStatus(snapshot) {
+  localizeBar(snapshot.config.language);
   status = snapshot;
   render();
   if (status.startup_error) fail(status.startup_error);
-  else if (!status.monitor_available) fail("Scorciatoie globali non disponibili. Usa Stop sulla barra.");
+  else if (!status.monitor_available) fail(t("Global shortcuts unavailable. Use Stop on the bar.", "Scorciatoie globali non disponibili. Usa Stop sulla barra."));
   else dismiss();
 }

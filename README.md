@@ -25,7 +25,7 @@
 </p>
 
 > [!IMPORTANT]
-> **0.2.0 is a Windows x64 preview.** The interface is currently in Italian. Start with **Dry-Run** and a disposable window. Drive Auto can send real input without a prompt. Press **Stop** or tap **Esc twice within 900 ms** to interrupt a task. Stopping cannot reverse an action.
+> **0.2.1 is a Windows x64 preview.** Start with **Dry-Run** and a disposable window. Drive Auto can send real input without a prompt. Press **Stop** or tap **Esc twice within 900 ms** to interrupt a task. Stopping cannot reverse an action.
 
 ## Quick start
 
@@ -42,13 +42,15 @@ cargo build --locked --release -p kestrel-app
 
 The executable embeds the HTML, CSS and JavaScript interface. Models run separately. Node.js is only needed for browser-based UI tests. If you already have a portable build, extract it and run `kestrel.exe` without administrator privileges.
 
+Kestrel opens in English by default. To switch to Italian, open **Settings** using the gear on the toolbar, choose **Italiano** under **Interface language** and select **Save**. The toolbar, settings and tray menu update immediately. The planner and Gemini Live use the selected language for replies unless you ask for another language.
+
 ### 2. Connect a vision model
 
 Kestrel starts with cloud access off. For a local setup, start Ollama with a vision model. The default profile expects `qwen2.5vl:7b` on port 11434. You can change the model ID to one installed on your server.
 
-1. Open **Impostazioni → Connessione**. Choose a provider and model, then select **Salva**.
-2. Select **Test connessione** to check the model catalog.
-3. Select **Prova visiva** to locate a red rectangle in a generated image. This checks the selected model without sending a desktop screenshot.
+1. Open **Settings → Connection**. Choose a **Provider**, enter the **Vision model ID** and select **Save**.
+2. Select **Test connection** to check the model catalog. To switch models, select one from the list, click **Use model** and save again.
+3. Select **Test vision** to locate a red rectangle in a generated image. This checks the active model without sending a desktop screenshot.
 
 See the [provider guide](docs/providers.md) for LM Studio, vLLM, OpenAI-compatible endpoints, Gemini, GemRouter and fallback behavior.
 
@@ -60,20 +62,22 @@ Run the calibration target in a second terminal from the repository root.
 cargo run --locked -p kestrel-platform --example calibration
 ```
 
-In **Schermo e privacy → App privata**, choose **Kestrel Calibration** and select **Imposta app**. Check that the toolbar shows `calibration.exe`. Leave the test window visible and try the same target in three modes.
+In **Screen and privacy → Private app**, choose **Kestrel Calibration** and select **Set app**. Use **Refresh list** if the window is missing. Check that the toolbar shows `calibration.exe`. Leave the test window visible and try the same target in three modes.
 
 | Mode | Ask Kestrel | What to check |
 | --- | --- | --- |
-| **Guida** | “Point to the center of VERIFICA.” | The marker lands on the button. |
-| **Dry-Run** | “Preview one click on VERIFICA.” | The button stays unchanged. |
-| **Drive Auto** | “Click VERIFICA once. Stop when you see COMPLETATO.” | The window shows COMPLETATO and the coordinates it received. |
+| **Guide** | “Point to the center of VERIFY.” | The marker lands on the button. |
+| **Dry-Run** | “Preview one click on VERIFY.” | The button stays unchanged. |
+| **Drive Auto** | “Click VERIFY once. Stop when you see COMPLETED.” | The button changes to COMPLETED. The window title shows the coordinates. |
+
+The test window closes after eight minutes. It uses English labels independently of Kestrel. Append `-- --lang=it` to the command for [Italian labels and example prompts](docs/guida-it.md#calibrazione).
 
 ## Choose how Kestrel acts
 
 | Mode | Desktop input | Approval behavior |
 | --- | --- | --- |
 | **Dry-Run** | None | Shows a preview on the current observation. |
-| **Guida** | None | Draws visual cues and explains the next step. |
+| **Guide** | None | Draws visual cues and explains the next step. |
 | **Background** | Windows UI Automation in the selected private app | Asks before each action. Setting a field can replace its entire value. |
 | **Drive Auto** | Mouse, keyboard and supported Windows controls | Routine steps can run automatically. Sensitive actions and required assessments with missing or elevated scores prompt for approval. |
 
@@ -88,7 +92,7 @@ The planner takes a fresh observation after an action. Local rules can block a c
 
 ![Example confirmation with the proposed command, risk estimate and one-time approval](docs/assets/short-confirm.png)
 
-Check the app, target, text and effect before choosing **Approva una volta**. Select **Rifiuta** to stop. Changing the private app or saving settings resets the mode to Dry-Run.
+Check the app, target, text and effect. Scroll to the end of long commands to enable **Approve once**. Select **Deny** or press **Esc** in the prompt to reject the action. Changing the private app or saving settings resets the mode to Dry-Run.
 </details>
 
 ## Voice and controls
@@ -100,13 +104,15 @@ Check the app, target, text and effect before choosing **Approva una volta**. Se
   </tr>
 </table>
 
+For dictation, open **Models and voice → Transcription and Gemini Live**. Enter a supported Gemini model in **Transcription model** and set **Spoken language** to the language you speak, such as `en` or `it`. This is a separate hint for push-to-talk transcription. New profiles use `en`. Upgrades and interface language changes preserve your saved hint. Select **Save** to apply changes.
+
 | Control | Behavior |
 | --- | --- |
 | **Ctrl + Space** or hold the microphone | Records up to 60 seconds. Release to transcribe. Configure a transcription provider first. |
-| **Modelli e voce → Prova microfono** | Measures the chosen device locally for three seconds. The device test does not send audio to a provider. |
+| **Models and voice → Test microphone** | Measures the chosen device locally for three seconds. The device test does not send audio to a provider. |
 | **Live** | Shares microphone audio and updated images with Gemini Live. Select Live again or Stop to end the session. |
 | **Stop** or **Esc × 2** | Cancels the active task. Drive and Background require the global emergency shortcut monitor. |
-| **Tray → Esci da Kestrel** | Exits the process. Closing the toolbar hides it. |
+| **Tray → Quit Kestrel** | Exits the process. Use **Show or hide bar** to toggle the toolbar. |
 
 All screenshots above use synthetic test data.
 

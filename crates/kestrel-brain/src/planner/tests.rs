@@ -10,6 +10,20 @@ use std::sync::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
+#[test]
+fn selected_language_sets_reply_default_and_preserves_protocol() {
+    for (language, name) in [
+        (Language::English, "English"),
+        (Language::Italian, "Italian"),
+    ] {
+        let system = system_prompt(Mode::Drive, language);
+        assert!(system.contains(&format!(
+            "Respond in {name} unless the user explicitly requests another language."
+        )));
+        assert!(system.contains("click X Y"));
+    }
+}
+
 #[derive(Default)]
 struct Desktop {
     closes: Mutex<Vec<kestrel_platform::Browser>>,
@@ -288,7 +302,7 @@ async fn background_still_requires_approval_and_never_uses_local_browser_shortcu
         approve(false),
     )
     .await;
-    assert!(result.unwrap_err().contains("rifiutata"));
+    assert!(result.unwrap_err().contains("declined"));
     let mut waiting = false;
     while let Ok(event) = rx.try_recv() {
         waiting |= matches!(event, BrainEvent::Avatar(AvatarState::WaitingConfirm));
@@ -311,7 +325,7 @@ async fn drive_without_an_action_never_claims_completion() {
         approve(false),
     )
     .await;
-    assert!(result.unwrap().contains("Nessuna azione eseguita"));
+    assert!(result.unwrap().contains("No action taken"));
     assert!(!events.iter().any(|e| matches!(e, BrainEvent::Done(_))));
     assert!(desktop.actions.lock().unwrap().is_empty());
     server.await.unwrap();
@@ -359,7 +373,7 @@ async fn dry_run_previews_and_guide_only_marks() {
         let text = result.unwrap();
         if mode == Mode::DryRun {
             assert!(
-                text.contains("Simulazione")
+                text.contains("Dry-Run")
                     && text.contains("click 100 200")
                     && !text.contains("clicked")
             );
@@ -565,6 +579,49 @@ async fn gemrouter_vision() -> Result<(), String> {
         inside_red(x, y),
         "Grounder did not select the synthetic target"
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "checks the selected reply language with a synthetic image and a local GemRouter profile"]
+async fn gemrouter_languages() -> Result<(), String> {
+    use crate::config;
+    if std::env::var("KESTREL_TEST_GEMROUTER").as_deref() != Ok("1") {
+        return Err("Set KESTREL_TEST_GEMROUTER=1 to run this remote test".into());
+    }
+    let (mut cfg, keys) = config::import_gemrouter_dir(&config::default_gemrouter_dir())?;
+    let green = kestrel_platform::BgraFrame {
+        width: 800,
+        height: 450,
+        data: [15, 215, 16, 255].repeat(800 * 450),
+    };
+    let desktop = Arc::new(Desktop {
+        image: Some(CapturedFrame {
+            jpeg: green.to_jpeg(90)?,
+            thumb: green.thumbnail(),
+            ..frame()
+        }),
+        ..Default::default()
+    });
+    // Keep the request and screen identical so that only the profile changes.
+    for (language, word) in [(Language::English, "green"), (Language::Italian, "verde")] {
+        cfg.language = language;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let answer = run_task(
+            "What color fills the screen? Use say with one color word in your default reply language. No marks or actions.".into(),
+            cfg.clone(), keys.clone(), Mode::Guide, None, None, desktop.clone(),
+            Default::default(), tx, approve(false)
+        ).await?;
+        if !answer
+            .to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .any(|part| part == word)
+        {
+            return Err(format!("Expected the color in {language:?}"));
+        }
+        eprintln!("Verified reply language: {language:?}");
+    }
+    assert!(desktop.actions.lock().unwrap().is_empty());
     Ok(())
 }
 

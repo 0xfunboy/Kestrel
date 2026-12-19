@@ -5,6 +5,7 @@
 use std::sync::atomic::AtomicBool;
 
 use kestrel_protocol::UiElement;
+use kestrel_protocol::{tr, tr_format};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -47,11 +48,20 @@ impl Automation {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED)
                 .ok()
-                .map_err(|e| format!("COM initialization failed: {e}"))?;
+                .map_err(|e| {
+                    tr_format!(
+                        "Cannot initialize COM ({e})",
+                        "Impossibile inizializzare COM ({e})"
+                    )
+                })?;
             let apartment = Apartment;
             let client: IUIAutomation2 =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-                    .map_err(|e| format!("UI Automation unavailable: {e}"))?;
+                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).map_err(|e| {
+                    tr_format!(
+                        "UI Automation is unavailable ({e})",
+                        "UI Automation non è disponibile ({e})"
+                    )
+                })?;
             let _ = client.SetConnectionTimeout(800);
             let _ = client.SetTransactionTimeout(1200);
             Ok(Self {
@@ -99,7 +109,12 @@ pub(super) fn mask_passwords(observation: &mut Observation) -> Result<(), String
             .client
             .CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))
     }
-    .map_err(|e| format!("password detection unavailable: {e}"))?;
+    .map_err(|e| {
+        tr_format!(
+            "Cannot identify password fields ({e})",
+            "Impossibile identificare i campi password ({e})"
+        )
+    })?;
     for &(token, rect) in &observation.windows {
         let masks = automation
             .password_rects(token, &cond)
@@ -107,7 +122,7 @@ pub(super) fn mask_passwords(observation: &mut Observation) -> Result<(), String
         if let Some(rects) = masks {
             observation.masks.extend(rects);
         } else if observation.private.is_some() {
-            return Err("cannot verify privacy of private window; capture refused".into());
+            return Err(tr!("Capture blocked because Kestrel could not verify the private window’s privacy protections.", "Cattura bloccata perché Kestrel non ha potuto verificare le protezioni della finestra privata.").into());
         } else {
             // UIA failures and unstable windows are masked, never treated as
             // evidence that there were no password fields.
@@ -247,13 +262,17 @@ pub(super) fn read_elements(observation: &Observation) -> Vec<UiElement> {
 
 pub(super) fn check_keyboard_target(token: WindowToken) -> Result<(), String> {
     let automation = Automation::new()?;
-    let focused =
-        unsafe { automation.client.GetFocusedElement() }.map_err(|_| "no focused control")?;
+    let focused = unsafe { automation.client.GetFocusedElement() }.map_err(|_| {
+        tr!(
+            "No control has keyboard focus.",
+            "Nessun controllo ha il focus della tastiera."
+        )
+    })?;
     unsafe {
         if focused.CurrentProcessId().ok() != Some(token.pid as i32)
             || !focused.CurrentIsPassword().is_ok_and(|v| !v.as_bool())
         {
-            return Err("cannot verify keyboard focus or focused control is a password".into());
+            return Err(tr!("Kestrel could not verify the keyboard target or a password field is active.", "Kestrel non ha potuto verificare la destinazione della tastiera oppure è attivo un campo password.").into());
         }
     }
     Ok(())
@@ -270,20 +289,34 @@ pub(super) fn act_on_element(
     focus_only: bool,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
-    let token = observation.active.ok_or("no observed window")?;
+    let token = observation.active.ok_or(tr!(
+        "The capture contains no active window.",
+        "Nessuna finestra attiva nella cattura."
+    ))?;
     let automation = Automation::new()?;
     let controls = controls(&automation, observation, token)?;
     let mut matches = controls
         .iter()
         .filter(|(candidate, _)| same_control(candidate, el));
-    let (_, target) = matches.next().ok_or("control changed since capture")?;
+    let (_, target) = matches.next().ok_or(tr!(
+        "The control has changed since the capture.",
+        "Il controllo è cambiato dopo la cattura."
+    ))?;
     if matches.next().is_some() {
-        return Err("ambiguous control".into());
+        return Err(tr!(
+            "More than one control matches.",
+            "Più controlli corrispondono alla richiesta."
+        )
+        .into());
     }
     let verify = || -> Result<(), String> {
         observation.verify_window(token)?;
         if !describe(target, token, observation, el.id).is_some_and(|c| same_control(&c, el)) {
-            return Err("control is no longer available".into());
+            return Err(tr!(
+                "The control is no longer available.",
+                "Il controllo non è più disponibile."
+            )
+            .into());
         }
         check_cancel(cancel)
     };
@@ -291,42 +324,75 @@ pub(super) fn act_on_element(
     unsafe {
         if focus_only {
             verify()?;
-            target
-                .SetFocus()
-                .map_err(|e| format!("SetFocus failed: {e}"))?;
+            target.SetFocus().map_err(|e| {
+                tr_format!(
+                    "Cannot focus the control ({e})",
+                    "Impossibile attivare il controllo ({e})"
+                )
+            })?;
             return Ok(format!("focused #{}", el.id));
         }
         if let Some(txt) = text {
             if !matches!(el.role.as_str(), "field" | "document" | "combobox") {
-                return Err("control is not an editable field".into());
+                return Err(tr!(
+                    "This control is not an editable field.",
+                    "Il controllo non è un campo modificabile."
+                )
+                .into());
             }
             let pattern = target
                 .GetCurrentPattern(UIA_ValuePatternId)
                 .and_then(|p| p.cast::<IUIAutomationValuePattern>())
-                .map_err(|_| "control does not support UIA ValuePattern")?;
+                .map_err(|_| {
+                    tr!(
+                        "This control does not support UI Automation ValuePattern.",
+                        "Questo controllo non supporta ValuePattern di UI Automation."
+                    )
+                })?;
             if !pattern.CurrentIsReadOnly().is_ok_and(|b| !b.as_bool()) {
-                return Err("field is not writable".into());
+                return Err(tr!(
+                    "This field is read-only.",
+                    "Questo campo è di sola lettura."
+                )
+                .into());
             }
             verify()?;
-            pattern
-                .SetValue(&BSTR::from(txt))
-                .map_err(|e| format!("SetValue failed: {e}"))?;
+            pattern.SetValue(&BSTR::from(txt)).map_err(|e| {
+                tr_format!(
+                    "Cannot update the field ({e})",
+                    "Impossibile aggiornare il campo ({e})"
+                )
+            })?;
             return Ok(format!("set value of #{}", el.id));
         }
         if let Ok(pat) = target.GetCurrentPattern(UIA_InvokePatternId)
             && let Ok(inv) = pat.cast::<IUIAutomationInvokePattern>()
         {
             verify()?;
-            inv.Invoke().map_err(|e| format!("Invoke failed: {e}"))?;
+            inv.Invoke().map_err(|e| {
+                tr_format!(
+                    "Cannot activate the control ({e})",
+                    "Impossibile azionare il controllo ({e})"
+                )
+            })?;
             return Ok(format!("invoked #{}", el.id));
         }
         if let Ok(pat) = target.GetCurrentPattern(UIA_TogglePatternId)
             && let Ok(tog) = pat.cast::<IUIAutomationTogglePattern>()
         {
             verify()?;
-            tog.Toggle().map_err(|e| format!("Toggle failed: {e}"))?;
+            tog.Toggle().map_err(|e| {
+                tr_format!(
+                    "Cannot toggle the control ({e})",
+                    "Impossibile cambiare lo stato del controllo ({e})"
+                )
+            })?;
             return Ok(format!("toggled #{}", el.id));
         }
-        Err("control has no supported invocation pattern".into())
+        Err(tr!(
+            "Kestrel cannot activate this control through UI Automation.",
+            "Kestrel non può azionare questo controllo tramite UI Automation."
+        )
+        .into())
     }
 }

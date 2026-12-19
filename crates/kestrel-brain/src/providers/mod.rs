@@ -13,11 +13,19 @@ pub(crate) mod transport;
 
 use kestrel_platform::CapturedFrame;
 use kestrel_protocol::CoordSpace;
+use kestrel_protocol::{tr, tr_format};
 
 use crate::config::{KestrelConfig, KestrelSecrets, split_spec};
 
 // A safety refusal is terminal, even when other models are configured.
-const BLOCKED: &str = "Azione sospesa dal provider per motivi di sicurezza";
+const BLOCKED: [&str; 2] = [
+    "The provider blocked this action for safety reasons",
+    "Azione sospesa dal provider per motivi di sicurezza",
+];
+
+fn blocked_message() -> &'static str {
+    tr!(BLOCKED[0], BLOCKED[1])
+}
 
 #[derive(Debug, Clone)]
 pub struct TurnMessage {
@@ -88,17 +96,24 @@ pub async fn plan_with_fallback(
                 openai_compat::stream_plan(cfg, secrets, vendor, model, system, messages, frame)
                     .await
             }
-            other => Err(format!("unsupported planner vendor {other:?}")),
+            other => Err(tr_format!(
+                "Unsupported planner provider {other:?}",
+                "Provider di pianificazione non supportato {other:?}"
+            )),
         };
         match res {
             Ok(resp) if !resp.text.trim().is_empty() => return Ok(resp),
-            Ok(_) => errors.push(format!("{spec}: risposta vuota")),
+            Ok(_) => errors.push(tr_format!(
+                "{spec} · empty response",
+                "{spec} · risposta vuota"
+            )),
             Err(e) if routing::terminal(&e) => return Err(e),
-            Err(e) => errors.push(format!("{spec}: {e}")),
+            Err(e) => errors.push(format!("{spec} · {e}")),
         }
     }
-    Err(format!(
-        "Nessun modello ha risposto correttamente: {}",
+    Err(tr_format!(
+        "No model returned a valid response. {}",
+        "Nessun modello ha risposto correttamente. {}",
         errors.join(" | ")
     ))
 }
@@ -122,16 +137,20 @@ pub async fn ground_target(
             "gemini-computer-use" | "gemini" | "google" => {
                 gemini::ground_point(cfg, secrets, model, target_desc, frame).await
             }
-            _ => Err(format!("unsupported grounder {spec:?}")),
+            _ => Err(tr_format!(
+                "Unsupported grounding model {spec:?}",
+                "Modello di localizzazione non supportato {spec:?}"
+            )),
         };
         match res {
             Ok((x, y)) => return Ok((x, y, spec)),
             Err(e) if routing::terminal(&e) => return Err(e),
-            Err(e) => errors.push(format!("{spec}: {e}")),
+            Err(e) => errors.push(format!("{spec} · {e}")),
         }
     }
-    Err(format!(
-        "Individuazione del controllo non riuscita: {}",
+    Err(tr_format!(
+        "Could not locate the control. {}",
+        "Individuazione del controllo non riuscita. {}",
         errors.join(" | ")
     ))
 }

@@ -19,7 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
-use kestrel_protocol::{Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary};
+use kestrel_protocol::{
+    Action, DisplayInfo, Mode, ProcessIdentity, UiElement, WindowSummary, tr, tr_format,
+};
 use tokio::sync::broadcast;
 
 /// Executables whose windows are always masked out of full-screen capture
@@ -125,7 +127,11 @@ impl BgraFrame {
             || !remainder.is_empty()
             || u64::from(self.width) * u64::from(self.height) != pixels.len() as u64
         {
-            return Err("invalid BGRA dimensions".into());
+            return Err(tr!(
+                "Invalid BGRA image dimensions",
+                "Dimensioni dell’immagine BGRA non valide"
+            )
+            .into());
         }
         let mut rgb = Vec::with_capacity(pixels.len() * 3);
         for px in pixels {
@@ -136,7 +142,12 @@ impl BgraFrame {
         let mut buf = Cursor::new(Vec::new());
         let enc = JpegEncoder::new_with_quality(&mut buf, quality.clamp(30, 95));
         enc.write_image(&rgb, self.width, self.height, ColorType::Rgb8.into())
-            .map_err(|e| format!("jpeg encode failed: {e}"))?;
+            .map_err(|e| {
+                tr_format!(
+                    "Cannot encode the JPEG image ({e})",
+                    "Impossibile codificare l’immagine JPEG ({e})"
+                )
+            })?;
         Ok(buf.into_inner())
     }
 
@@ -253,7 +264,7 @@ pub trait PlatformEngine: Send + Sync {
         cancel: &AtomicBool,
     ) -> Result<String, String> {
         if cancel.load(Ordering::SeqCst) {
-            return Err("action cancelled".into());
+            return Err(tr!("Action cancelled", "Azione annullata").into());
         }
         self.execute(action, mode, private_target, elements)
     }
@@ -266,7 +277,11 @@ pub trait PlatformEngine: Send + Sync {
         _private_target: Option<&ProcessIdentity>,
         _cancel: &AtomicBool,
     ) -> Result<String, String> {
-        Err("La chiusura diretta del browser richiede Windows.".into())
+        Err(tr!(
+            "Closing a browser directly requires Windows.",
+            "La chiusura diretta del browser richiede Windows."
+        )
+        .into())
     }
     fn release_all(&self);
     fn exclude_window_from_capture(&self, hwnd: isize) -> Result<(), String>;
@@ -352,7 +367,11 @@ impl AudioController {
         #[cfg(not(windows))]
         {
             let _ = (device, pcm_tx, level_tx);
-            Err("native audio capture on this OS is not enabled in this build".into())
+            Err(tr!(
+                "This build does not support audio capture on this operating system.",
+                "Questa versione non supporta l’acquisizione audio su questo sistema operativo."
+            )
+            .into())
         }
     }
 
@@ -386,7 +405,11 @@ impl AudioController {
             Ok(())
         }
         #[cfg(not(windows))]
-        Err("Diagnostica disponibile su Windows".into())
+        Err(tr!(
+            "Diagnostics are available on Windows.",
+            "Diagnostica disponibile su Windows"
+        )
+        .into())
     }
 }
 

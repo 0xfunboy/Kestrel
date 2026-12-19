@@ -11,7 +11,7 @@ const config = {
   allowed_hosts:[], planner_model:"ollama:qwen2.5vl:7b",planner_fallbacks:[],advanced_planner_model:"gemini:example",
   advanced_fallbacks:["gemini:example2","gemini:example3"],use_advanced_planner:false,grounder_model:"gemini-computer-use:example",grounder_fallbacks:[],
   decider_model:"local",decider_fallbacks:[],live_model:"gemini-live:example",live_fallbacks:[],stt_model:"gemini:example",stt_fallbacks:[],
-  stt_language:"it",max_edge:1024,jpeg_quality:72,max_turns:10,risk_threshold:.6,risk_fast_path:true,speak_replies:true,clear_clipboard_on_exit:false,
+  language:"en",stt_language:"en",max_edge:1024,jpeg_quality:72,max_turns:10,risk_threshold:.6,risk_fast_path:true,speak_replies:true,clear_clipboard_on_exit:false,
   avatar_follow_cursor:true,display_id:1,microphone_device:"",app_notes:{"app.exe":"<input id=bad>"}
 };
 const snap = {mode:'dry-run',busy:false,live_active:false,ptt_active:false,private_app:null,private_pid:null,monitor_available:true,overlay_origin:[-200,0],
@@ -34,6 +34,7 @@ async function page(name,width,height,scale=1, reducedMotion='no-preference') {
     const listeners = new Map();
     window.fire=(evt,payload)=>listeners.get("kestrel:"+evt)({payload});
     window.calls=[];
+    window.reloadSettings=config=>{snap.config=config;return window.fire('settings-changed');};
     window.audioMock={devices:['Test mic','Test mic 2 '],peak:.32};
     window.__TAURI__={
       event:{listen(name,fn){ listeners.set(name,fn); }},
@@ -50,7 +51,7 @@ async function page(name,width,height,scale=1, reducedMotion='no-preference') {
           case 'list_microphones':return [...window.audioMock.devices];
           case 'test_microphone':{
             const audio=window.audioMock;
-            if(args.device && !audio.devices.includes(args.device)) throw 'Microfono scollegato';
+            if(args.device && !audio.devices.includes(args.device)) throw 'Microphone disconnected';
             if(audio.pause) await new Promise(resolve=>{audio.resume=resolve;});
             return audio.peak;
           }
@@ -92,6 +93,56 @@ async function noXOverflow(p) {
   const overflow=await p.evaluate(()=>Array.from(document.querySelectorAll('body, main, section, article, footer, header, form, .row, nav, fieldset')).filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1).map(el=>el.id||el.nodeName));
   assert.deepEqual(overflow,[]);
 }
+async function testLanguages() {
+  const p=await page('settings',760,560);
+  assert.equal(await p.inputValue('#language'),'en');
+  assert.equal(await p.textContent('#connectionTitle'),'Connection');
+  await p.selectOption('#language','it');
+  await p.click('#discard');
+  await p.waitForFunction(()=>document.querySelector('#language').value==='en' && !document.querySelector('#language').disabled);
+  const h=await page('hud',570,108);
+  const o=await page('overlay',570,108);
+  await h.fill('#cmdInput','Guide → Guida');
+  for(const [lang,title,save,guide,phase,approve,risk,settings] of [
+    ['it','Connessione','Salva','Guida','Pronto','Approva una volta','Rischio stimato','Impostazioni'],
+    ['en','Connection','Save','Guide','Ready','Approve once','Estimated risk','Settings']
+  ]) {
+    await p.selectOption('#language',lang);
+    assert.notEqual(await p.getAttribute('html','lang'),lang);
+    await p.click('#saveBtn');
+    await p.waitForFunction(lang=>document.documentElement.lang===lang && !document.querySelector('#language').disabled,lang);
+    assert.equal(await p.textContent('#connectionTitle'),title);
+    assert.equal((await p.textContent('#saveBtn')).trim(),save);
+    assert.equal(await p.inputValue('#sttLang'),'en');
+    const saved=await p.evaluate(()=>window.calls.filter(c=>c.name==='save_settings').at(-1).args.payload);
+    assert.deepEqual(saved,{config:{...config,language:lang},gemini_api_key:null,openai_compat_api_key:null});
+    for(const panel of ['connection','models','privacy','activity']) {
+      await p.click('[data-panel='+panel+']');
+      await noXOverflow(p);
+    }
+    await p.click('[data-panel=connection]');
+    await h.evaluate(config=>window.reloadSettings(config),saved.config);
+    await fire(o,'language',lang);
+    assert.equal(await o.getAttribute('html','lang'),lang);
+    assert.equal(await h.getAttribute('html','lang'),lang);
+    assert.equal(await h.inputValue('#cmdInput'),'Guide → Guida');
+    assert.equal((await h.textContent('[value=guide]')).trim(),guide);
+    assert.equal(await h.textContent('#phase'),phase);
+    assert.equal(await h.getAttribute('#settingsBtn','aria-label'),settings);
+    await fire(h,'confirm-request',{id:lang,command:'type "Guide → Guida"',reason:'app.exe',countdown_s:60,risk:.8});
+    await h.waitForFunction(()=>innerHeight===300);
+    assert.equal(await h.textContent('#confirmCmd'),'type "Guide → Guida"');
+    assert.equal(await h.textContent('#approveBtn'),approve);
+    assert.equal(await h.textContent('#confirmReason'),'app.exe · '+risk+' 80%');
+    await noXOverflow(h);
+    await h.click('#denyBtn');
+    await h.waitForFunction(()=>innerHeight===108);
+  }
+  await h.evaluate(()=>window.reloadSettings({}));
+  assert.equal(await h.getAttribute('html','lang'),'en');
+  await Promise.all([p.close(),h.close(),o.close()]);
+  console.log('English and Italian settings, HUD, confirmations and overlay tested');
+}
 async function testAudioSettings() {
   const p=await page('settings',760,560);
   const calls=name=>p.evaluate(name=>window.calls.filter(c=>c.name===name).map(c=>c.args),name);
@@ -119,18 +170,18 @@ async function testAudioSettings() {
   assert.equal((await calls('save_settings'))[0].payload.config.microphone_device,device);
   await p.evaluate(()=>{window.audioMock.devices=[];});
   await p.click('#refreshMicrophones');
-  await p.waitForFunction(()=>document.querySelector('#microphoneDevice').selectedOptions[0].textContent.includes('Non disponibile'));
+  await p.waitForFunction(()=>document.querySelector('#microphoneDevice').selectedOptions[0].textContent.includes('Unavailable'));
   assert.equal(await p.inputValue('#microphoneDevice'),device);
   await p.click('#testMicrophone');
   await tone('error');
-  assert.match(await p.textContent('#audioStatus'),/scollegato/);
+  assert.match(await p.textContent('#audioStatus'),/disconnected/);
   assert(await p.isHidden('#micPeak'));
 
   await p.evaluate(()=>{window.audioMock.peak=0;});
   await p.selectOption('#microphoneDevice','');
   await p.click('#testMicrophone');
   await tone('warning');
-  assert.match(await p.textContent('#audioStatus'),/Nessun segnale/);
+  assert.match(await p.textContent('#audioStatus'),/No signal/);
   assert.deepEqual(await calls('test_microphone'),[{device},{device},{device:''}]);
   await noXOverflow(p);
   await picture(p,'settings-silence');
@@ -155,6 +206,7 @@ async function run(){
   await testOverlay(page,picture);
   assert.deepEqual(crashes,[]);
   if(process.argv.includes('--overlay')) return;
+  await testLanguages();
   const p=await page('settings',940,720);
   await picture(p,'settings');
   await noXOverflow(p);
@@ -273,7 +325,7 @@ async function testHud(){
   await h.keyboard.press('ArrowRight');
   await h.keyboard.press('Enter');
   assert.equal(await selected(h),'drive');
-  assert.match(await h.textContent('#toast'),/azioni sensibili o dubbie/);
+  assert.match(await h.textContent('#toast'),/sensitive or uncertain actions/);
   await h.click('#dismiss');
   await h.waitForFunction(()=>innerHeight===108);
   await picture(h,'hud-drive');

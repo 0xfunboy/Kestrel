@@ -1,5 +1,6 @@
 //! Strict per-attempt model selection. Each explicitly configured fallback
 //! gets a fresh ID. Legacy Gemini servers need not return routing metadata.
+use kestrel_protocol::{tr, tr_format};
 use std::future::Future;
 
 use reqwest::{
@@ -32,13 +33,31 @@ pub(super) fn planner_task() -> &'static str {
     VISION.try_with(|_| "vision").unwrap_or("desktop-action")
 }
 
-const MISMATCH: &str = "Risposta rifiutata. Il gateway ha cambiato modello o restituito dati di instradamento incoerenti.";
+const MISMATCH: [&str; 2] = [
+    "Response rejected. The gateway changed the model or returned inconsistent routing information.",
+    "Risposta rifiutata. Il gateway ha cambiato modello o restituito dati di instradamento incoerenti.",
+];
 
 /// Never turn an explicit refusal into a retry on another model.
 pub(crate) fn terminal(error: &str) -> bool {
-    matches!(error, BLOCKED | MISMATCH)
+    // The UI can switch languages while an in-flight response is being processed.
+    BLOCKED.contains(&error)
+        || MISMATCH.contains(&error)
         || error.starts_with("HTTP 401.")
         || error.starts_with("HTTP 403.")
+}
+
+#[test]
+fn terminal_errors_remain_terminal_across_language_changes() {
+    for error in BLOCKED.into_iter().chain(MISMATCH) {
+        assert!(terminal(error));
+    }
+    for hint in ["Check the API key.", "Verifica la chiave API."] {
+        for status in [401, 403] {
+            assert!(terminal(&format!("HTTP {status}. {hint}")));
+        }
+        assert!(!terminal(&format!("HTTP 503. {hint}")));
+    }
 }
 
 /// Gemini can deliver safety and authentication failures in an SSE or
@@ -63,7 +82,7 @@ pub(crate) fn check_refusal(data: &Value) -> Result<(), String> {
                 )
             })
     {
-        return Err(BLOCKED.into());
+        return Err(super::blocked_message().into());
     }
     let status = data.pointer("/error/status").and_then(Value::as_str);
     let code = data.pointer("/error/code").and_then(Value::as_u64);
@@ -121,7 +140,10 @@ impl<'a> Route<'a> {
     }
 
     pub(crate) fn unreachable(&self) {
-        self.log("nessuna risposta", "modello non dichiarato");
+        self.log(
+            tr!("no response", "nessuna risposta"),
+            tr!("model not reported", "modello non dichiarato"),
+        );
     }
 
     fn mismatch(&self, source: &str, observed: Option<&str>) -> String {
@@ -145,9 +167,12 @@ impl<'a> Route<'a> {
                         | "gemini-2.5-flash-native-audio-latest"
                 )
             })
-            .unwrap_or("dato incoerente");
-        self.log(source, &format!("rifiutato · {version}"));
-        MISMATCH.into()
+            .unwrap_or(tr!("inconsistent metadata", "dato incoerente"));
+        self.log(
+            source,
+            &tr_format!("rejected · {version}", "rifiutato · {version}"),
+        );
+        tr!(MISMATCH[0], MISMATCH[1]).into()
     }
 
     // Check every SSE event including trailing usage metadata, as well as
@@ -186,16 +211,28 @@ impl<'a> Route<'a> {
             .iter()
             .all(|v| v.as_bytes().eq_ignore_ascii_case(b"false"));
         if !strict {
-            self.log(&http, "rifiutato · modello o fallback discordante");
-            return Err(MISMATCH.into());
+            self.log(
+                &http,
+                tr!(
+                    "rejected · model or fallback mismatch",
+                    "rifiutato · modello o fallback discordante"
+                ),
+            );
+            return Err(tr!(MISMATCH[0], MISMATCH[1]).into());
         }
         let resolved = if headers.contains_key(RESOLVED) || headers.contains_key(BACKEND) {
-            "modello confermato dal server"
+            tr!("model confirmed by server", "modello confermato dal server")
         } else {
-            "modello non dichiarato"
+            tr!("model not reported", "modello non dichiarato")
         };
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-            self.log(&http, &format!("{resolved} · accesso rifiutato"));
+            self.log(
+                &http,
+                &tr_format!(
+                    "{resolved} · access denied",
+                    "{resolved} · accesso rifiutato"
+                ),
+            );
             return Err(transport::http_error(status));
         }
         self.log(&http, resolved);

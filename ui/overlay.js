@@ -1,3 +1,4 @@
+import { setLanguage } from "./i18n.js";
 import { connect, visibleText } from "./shared.js";
 
 const canvas = document.getElementById("stage");
@@ -287,6 +288,7 @@ window.addEventListener("resize", resize);
 new ResizeObserver(resize).observe(canvas, { box: "device-pixel-content-box" });
 resize();
 connect({
+  language: setLanguage,
   "overlay-origin": setOrigin,
   "avatar-state": setPhase,
   "avatar-target": (value) => {

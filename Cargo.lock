@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-util",
  "kestrel-brain",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-brain"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cpal",
  "image",
@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-protocol"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-safety"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fancy-regex",
  "kestrel-protocol",

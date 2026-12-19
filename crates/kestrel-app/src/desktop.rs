@@ -33,11 +33,17 @@ pub(super) fn first_instance() -> bool {
             windows_sys::w!("Local\\xyz.airewardrop.kestrel.desktop"),
         );
         if handle.is_null() {
-            message("Impossibile inizializzare il controllo di istanza.");
+            message(tr!(
+                "Could not check if Kestrel is already running.",
+                "Impossibile inizializzare il controllo di istanza."
+            ));
             return false;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            message("Kestrel è già in esecuzione. Apri la barra dall'area di notifica.");
+            message(tr!(
+                "Kestrel is already running. Open the bar from the notification area.",
+                "Kestrel è già in esecuzione. Apri la barra dall'area di notifica."
+            ));
             return false;
         }
     }
@@ -45,8 +51,12 @@ pub(super) fn first_instance() -> bool {
 }
 
 fn window(app: &AppHandle, name: &str) -> Result<WebviewWindow, String> {
-    app.get_webview_window(name)
-        .ok_or_else(|| format!("Finestra {name} non disponibile"))
+    app.get_webview_window(name).ok_or_else(|| {
+        tr_format!(
+            "Window {name} is unavailable",
+            "Finestra {name} non disponibile"
+        )
+    })
 }
 
 fn position_bar(hud: &WebviewWindow, height: u32, initial: bool) -> tauri::Result<()> {
@@ -175,7 +185,11 @@ pub(super) fn position_overlay(
         .find(|d| d.id == display)
     else {
         let _ = overlay.hide();
-        return Err("Lo schermo selezionato non è disponibile.".into());
+        return Err(tr!(
+            "The selected display is unavailable.",
+            "Lo schermo selezionato non è disponibile."
+        )
+        .into());
     };
     let origin = [mon.origin_x, mon.origin_y];
     overlay
@@ -209,20 +223,66 @@ fn show_bar(app: &AppHandle) {
     }
 }
 
-fn tray(app: &AppHandle, state: Shared) -> tauri::Result<()> {
-    let hud = MenuItem::with_id(app, "hud", "Mostra o nascondi barra", true, None::<&str>)?;
-    let live = MenuItem::with_id(
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let hud = MenuItem::with_id(
         app,
-        "live",
-        "Gemini Live · avvia o ferma",
+        "hud",
+        tr!("Show or hide bar", "Mostra o nascondi barra"),
         true,
         None::<&str>,
     )?;
-    let settings = MenuItem::with_id(app, "settings", "Impostazioni…", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "Ferma tutto (Esc × 2)", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Esci da Kestrel", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&hud, &live, &settings, &stop, &quit])?;
-    let mut builder = TrayIconBuilder::new()
+    let live = MenuItem::with_id(
+        app,
+        "live",
+        tr!("Gemini Live · start or stop", "Gemini Live · avvia o ferma"),
+        true,
+        None::<&str>,
+    )?;
+    let settings = MenuItem::with_id(
+        app,
+        "settings",
+        tr!("Settings…", "Impostazioni…"),
+        true,
+        None::<&str>,
+    )?;
+    let stop = MenuItem::with_id(
+        app,
+        "stop",
+        tr!("Stop everything (Esc × 2)", "Ferma tutto (Esc × 2)"),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        tr!("Quit Kestrel", "Esci da Kestrel"),
+        true,
+        None::<&str>,
+    )?;
+    Menu::with_items(app, &[&hud, &live, &settings, &stop, &quit])
+}
+
+pub(super) fn refresh_language(app: &AppHandle) -> tauri::Result<()> {
+    app.emit_to(
+        "overlay",
+        "kestrel:language",
+        kestrel_protocol::Language::current(),
+    )?;
+    if let Some(settings) = app.get_webview_window("settings") {
+        settings.set_title(tr!(
+            "Kestrel — Control Center",
+            "Kestrel — Centro di controllo"
+        ))?;
+    }
+    if let Some(tray) = app.tray_by_id("kestrel") {
+        tray.set_menu(Some(tray_menu(app)?))?;
+    }
+    Ok(())
+}
+
+fn tray(app: &AppHandle, state: Shared) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
+    let mut builder = TrayIconBuilder::with_id("kestrel")
         .tooltip("Kestrel")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -312,7 +372,14 @@ fn install_monitor(app: AppHandle, state: Shared) {
                 Err(RecvError::Closed) => {
                     state.monitor_available.store(false, Ordering::Release);
                     session::stop(&app, &state);
-                    state.error(&app, "Scorciatoie disconnesse. Riavvia Kestrel.".into());
+                    state.error(
+                        &app,
+                        tr!(
+                            "Shortcuts disconnected. Restart Kestrel.",
+                            "Scorciatoie disconnesse. Riavvia Kestrel."
+                        )
+                        .into(),
+                    );
                     let _ = app.emit("kestrel:settings-changed", ());
                     break;
                 }
@@ -359,6 +426,7 @@ pub(super) fn setup(app: &AppHandle, state: Shared) -> Result<(), Box<dyn std::e
     let hud = window(app, "hud")?;
     let overlay = window(app, "overlay")?;
     let settings = window(app, "settings")?;
+    refresh_language(app)?;
     let tracked_state = state.clone();
     let tracked_app = app.clone();
     let tracked_window = overlay.clone();
@@ -403,7 +471,14 @@ fn protect_windows(
             .engine
             .exclude_window_from_capture(w.hwnd()?.0 as isize)
         {
-            state.log(app, format!("Protezione cattura · {} · {e}", w.label()));
+            state.log(
+                app,
+                tr_format!(
+                    "Screen capture protection · {} · {e}",
+                    "Protezione cattura · {} · {e}",
+                    w.label()
+                ),
+            );
             protected = false;
         }
     }
@@ -471,7 +546,8 @@ fn self_test(app: AppHandle, protected: bool) {
             wait_js(&hud,"window.modeProbe === 'guide' && document.querySelectorAll('#modeSelect button').length === 4 && document.querySelector('#modeSelect button[aria-pressed=true]')?.value === 'guide'").await.map_err(|_|21)?;
             let settings = app.get_webview_window("settings").ok_or(10)?;
             settings.eval("window.__TAURI__.core.invoke('test_vision').catch(e=>window.diagnostic=String(e))").map_err(|_|22)?;
-            wait_js(&settings,"window.diagnostic === 'Diagnostica in corso'").await.map_err(|_|22)?;
+            wait_js(&settings,"window.diagnostic === 'Diagnostics in progress' && document.documentElement.lang === 'en' && document.getElementById('language').value === 'en'").await.map_err(|_|22)?;
+            check_language(&app, &settings, &hud).await.map_err(|_|26)?;
             let origin = hud.outer_position().map_err(|_|23)?;
             let size = hud.outer_size().map_err(|_|23)?;
             let target = (origin.x + size.width as i32 / 2, origin.y + size.height as i32 / 2);
@@ -495,6 +571,53 @@ fn self_test(app: AppHandle, protected: bool) {
         }.await;
         app.exit(code.err().unwrap_or(0));
     });
+}
+
+// Exercise the real WebViews with an in-memory profile. The self-test must
+// never overwrite the user's settings, register hotkeys or access the network.
+async fn check_language(
+    app: &AppHandle,
+    settings: &WebviewWindow,
+    hud: &WebviewWindow,
+) -> Result<(), ()> {
+    use kestrel_protocol::Language;
+    let overlay = app.get_webview_window("overlay").ok_or(())?;
+    for (language, code, title, mode, error) in [
+        (
+            Language::Italian,
+            "it",
+            "Connessione",
+            "Guida",
+            "Diagnostica in corso",
+        ),
+        (
+            Language::English,
+            "en",
+            "Connection",
+            "Guide",
+            "Diagnostics in progress",
+        ),
+    ] {
+        app.state::<Shared>()
+            .session
+            .lock()
+            .unwrap()
+            .config
+            .language = language;
+        language.activate();
+        refresh_language(app).map_err(|_| ())?;
+        tray_menu(app).map_err(|_| ())?;
+        app.emit("kestrel:settings-changed", ()).map_err(|_| ())?;
+        settings.eval("window.diagnostic = null; document.getElementById('discard').click(); window.__TAURI__.core.invoke('test_vision').catch(e => window.diagnostic = String(e))").map_err(|_| ())?;
+        wait_js(settings, &format!("document.documentElement.lang === '{code}' && document.getElementById('connectionTitle').textContent === '{title}' && window.diagnostic === '{error}'")).await?;
+        wait_js(hud, &format!("document.documentElement.lang === '{code}' && document.querySelector('#modeSelect button[value=guide]').textContent.trim() === '{mode}'")).await?;
+        wait_js(
+            &overlay,
+            &format!("document.documentElement.lang === '{code}'"),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 // Inspect the WebView's own canvas without capturing the user's desktop.

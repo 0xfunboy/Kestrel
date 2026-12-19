@@ -7,7 +7,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use kestrel_protocol::{Action, Mode, UiElement};
+use kestrel_protocol::{Action, Mode, UiElement, tr, tr_format};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -36,7 +36,7 @@ pub const EVENT_TAG: usize = 0x4B53_5452;
 
 pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
-        return Err("action cancelled".into());
+        return Err(tr!("Action cancelled", "Azione annullata").into());
     }
     Ok(())
 }
@@ -200,8 +200,9 @@ fn send_batch(inputs: &[INPUT], held: &mut Vec<Held>) -> Result<(), String> {
         track(held, input);
     }
     if sent != inputs.len() {
-        return Err(format!(
-            "SendInput sent {sent}/{} events (elevated window?)",
+        return Err(tr_format!(
+            "SendInput sent {sent} of {} events. The window may be running as administrator.",
+            "SendInput ha inviato {sent} eventi su {}. La finestra potrebbe avere privilegi di amministratore.",
             inputs.len()
         ));
     }
@@ -221,14 +222,24 @@ pub fn release_all() {
     let mut held = HELD.lock().unwrap();
     let inputs: Vec<_> = held.iter().rev().map(|k| k.up()).collect();
     if let Err(e) = send_batch(&inputs, &mut held) {
-        tracing::warn!("input release failed: {e}");
+        tracing::warn!(
+            "{}",
+            tr_format!(
+                "Cannot release keys or mouse buttons ({e})",
+                "Impossibile rilasciare i tasti o i pulsanti del mouse ({e})"
+            )
+        );
     }
 }
 
 fn abs_axis(value: i32, origin: i32, span: i32) -> Result<i32, String> {
     let offset = i64::from(value) - i64::from(origin);
     if offset < 0 || offset >= i64::from(span) {
-        return Err("point outside virtual desktop".into());
+        return Err(tr!(
+            "The point is outside the virtual desktop.",
+            "Il punto è fuori dal desktop virtuale."
+        )
+        .into());
     }
     // SendInput maps a 16-bit value to a pixel using integer truncation.
     // Aim at the centre of its interval, including on negative-origin screens.
@@ -265,9 +276,16 @@ fn observed_hit(
     let (front, _) = windows
         .iter()
         .find(|(_, rect)| probe::contains(*rect, point.x as f64, point.y as f64))
-        .ok_or("Nessuna finestra osservata in questo punto")?;
+        .ok_or(tr!(
+            "The capture shows no window at this point.",
+            "Nessuna finestra osservata in questo punto"
+        ))?;
     if front.hwnd != current_hwnd {
-        return Err("La finestra è cambiata o è coperta. Richiedi una nuova cattura.".into());
+        return Err(tr!(
+            "The window changed or is covered. Capture the screen again.",
+            "La finestra è cambiata o è coperta. Richiedi una nuova cattura."
+        )
+        .into());
     }
     Ok(*front)
 }
@@ -280,7 +298,11 @@ fn checked_point(observation: &Observation, x: f64, y: f64) -> Result<POINT, Str
             .iter()
             .any(|r| probe::contains(*r, x.round(), y.round()))
     {
-        return Err("point outside capture or inside a privacy mask".into());
+        return Err(tr!(
+            "The point is outside the capture or in a masked area.",
+            "Il punto è fuori dalla cattura o in un’area oscurata."
+        )
+        .into());
     }
     let point = POINT {
         x: x.round() as i32,
@@ -288,7 +310,7 @@ fn checked_point(observation: &Observation, x: f64, y: f64) -> Result<POINT, Str
     };
     let hwnd = probe::window_at(point);
     if probe::is_ours(hwnd) {
-        return Err("Una finestra di Kestrel copre il punto. Sposta la barra o chiudi le impostazioni e riprova.".into());
+        return Err(tr!("A Kestrel window covers this point. Move the bar or close settings and try again.", "Una finestra di Kestrel copre il punto. Sposta la barra o chiudi le impostazioni e riprova.").into());
     }
     let token = observed_hit(&observation.windows, point, hwnd.0 as isize)?;
     observation.verify_window(token)?;
@@ -306,13 +328,22 @@ fn intersection_center(a: [f64; 4], b: [f64; 4]) -> Option<(f64, f64)> {
 fn scroll_point(observation: &Observation) -> Result<POINT, String> {
     // The user's confirmation click usually leaves the cursor on the HUD.
     // Never scroll the HUD, or whichever unrelated app the pointer crossed.
-    let token = observation.active.ok_or("no observed scroll target")?;
+    let token = observation.active.ok_or(tr!(
+        "The capture shows no window to scroll.",
+        "Nella cattura non è presente una finestra in cui scorrere."
+    ))?;
     let rect = token.verify()?;
-    let (x, y) = intersection_center(observation.region, rect)
-        .ok_or("no visible scroll target on this display")?;
+    let (x, y) = intersection_center(observation.region, rect).ok_or(tr!(
+        "No part of the window to scroll is visible on this display.",
+        "La finestra in cui scorrere non è visibile su questo schermo."
+    ))?;
     let point = checked_point(observation, x, y)?;
     if probe::window_at(point) != token.handle() {
-        return Err("scroll target is obscured".into());
+        return Err(tr!(
+            "The window to scroll is covered.",
+            "La finestra in cui scorrere è coperta."
+        )
+        .into());
     }
     Ok(point)
 }
@@ -330,20 +361,31 @@ fn check_modifiers() -> Result<(), String> {
             && !held.contains(&Held::Key(vk, 0))
             && !held.contains(&Held::Key(sided, 0))
         {
-            return Err("release physical modifier keys before Drive input".into());
+            return Err(tr!(
+                "Release any modifier keys before using Drive.",
+                "Rilascia i tasti modificatori prima di usare Drive."
+            )
+            .into());
         }
     }
     Ok(())
 }
 
 fn keyboard_target(observation: &Observation, cancel: &AtomicBool) -> Result<WindowToken, String> {
-    let token = observation.active.ok_or("no observed keyboard target")?;
+    let token = observation.active.ok_or(tr!(
+        "The capture shows no window for keyboard input.",
+        "Nessuna finestra nella cattura può ricevere input dalla tastiera."
+    ))?;
     observation.verify_window(token)?;
     check_cancel(cancel)?;
     token.restore_if_hud()?;
     ax::check_keyboard_target(token)?;
     if !token.is_foreground() {
-        return Err("focus changed before keyboard input".into());
+        return Err(tr!(
+            "Focus changed before Kestrel could send keyboard input.",
+            "Il focus è cambiato prima che Kestrel potesse inviare i tasti."
+        )
+        .into());
     }
     Ok(token)
 }
@@ -353,9 +395,18 @@ fn focus_hwnd() -> Result<isize, String> {
         cbSize: size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
     };
-    unsafe { GetGUIThreadInfo(0, &mut info) }.map_err(|_| "cannot verify keyboard focus")?;
+    unsafe { GetGUIThreadInfo(0, &mut info) }.map_err(|_| {
+        tr!(
+            "Cannot verify which window has keyboard focus.",
+            "Impossibile verificare quale finestra ha il focus della tastiera."
+        )
+    })?;
     if info.hwndFocus.is_invalid() {
-        return Err("no focused input window".into());
+        return Err(tr!(
+            "No window has keyboard focus.",
+            "Nessuna finestra ha il focus della tastiera."
+        )
+        .into());
     }
     Ok(info.hwndFocus.0 as isize)
 }
@@ -385,7 +436,11 @@ fn typed_char(ch: char) -> Vec<INPUT> {
 
 fn validate_drive_text(text: &str) -> Result<(), String> {
     if text.chars().count() > 1000 {
-        return Err("Windows type limit is 1000 characters".into());
+        return Err(tr!(
+            "Drive on Windows accepts up to 1,000 characters per type command.",
+            "Su Windows ogni comando type accetta al massimo 1.000 caratteri."
+        )
+        .into());
     }
     // A Tab or Return can focus a different HTML control without changing
     // the native HWND. Navigation must be a separate, confirmed action.
@@ -393,7 +448,7 @@ fn validate_drive_text(text: &str) -> Result<(), String> {
         .chars()
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     {
-        return Err("In Drive usa Tab e Invio come azioni separate. Per il testo su più righe usa un campo UIA.".into());
+        return Err(tr!("In Drive, use Tab and Enter as separate actions. Use a UI Automation field for multiline text.", "In Drive usa Tab e Invio come azioni separate. Per il testo su più righe usa un campo UIA.").into());
     }
     Ok(())
 }
@@ -403,7 +458,11 @@ fn type_unicode_drive(text: &str, target: WindowToken, cancel: &AtomicBool) -> R
     for ch in text.chars() {
         check_cancel(cancel)?;
         if !target.is_foreground() || focus_hwnd()? != focus {
-            return Err("stopped typing because focus changed".into());
+            return Err(tr!(
+                "Typing stopped because focus changed.",
+                "Digitazione interrotta perché il focus è cambiato."
+            )
+            .into());
         }
         check_modifiers()?;
         send_inputs(&typed_char(ch), cancel)?;
@@ -426,7 +485,11 @@ fn open_safe(target: &str, cancel: &AtomicBool) -> Result<String, String> {
             }
         } as usize;
         if written == 0 || written >= path.len() {
-            return Err("cannot resolve Windows directory".into());
+            return Err(tr!(
+                "Cannot locate the Windows directory.",
+                "Impossibile individuare la cartella di Windows."
+            )
+            .into());
         }
         path.truncate(written);
         path.extend(format!("\\{app}").encode_utf16());
@@ -434,7 +497,7 @@ fn open_safe(target: &str, cancel: &AtomicBool) -> Result<String, String> {
     } else if target.starts_with("https://") || target.starts_with("http://") {
         target.encode_utf16().collect()
     } else {
-        return Err("open accepts HTTP(S), Notepad, Calculator, Paint and File Explorer".into());
+        return Err(tr!("The open command supports HTTP and HTTPS links, Notepad, Calculator, Paint and File Explorer.", "Il comando open supporta i collegamenti HTTP e HTTPS, Blocco note, Calcolatrice, Paint ed Esplora file.").into());
     };
     file.push(0);
     check_cancel(cancel)?;
@@ -449,7 +512,11 @@ fn open_safe(target: &str, cancel: &AtomicBool) -> Result<String, String> {
         )
     };
     if (res.0 as isize) <= 32 {
-        return Err("Windows could not open the requested target".into());
+        return Err(tr!(
+            "Windows could not open the requested target.",
+            "Windows non è riuscito ad aprire la destinazione richiesta."
+        )
+        .into());
     }
     Ok("opened target".into())
 }
@@ -463,11 +530,16 @@ fn background_control(
     let mut controls = elements.iter().filter(|el| {
         probe::contains(el.rect, x, y) && !matches!(el.role.as_str(), "field" | "document")
     });
-    let first = controls
-        .next()
-        .ok_or("no invokable control at this point; use press #N")?;
+    let first = controls.next().ok_or(tr!(
+        "No control can be activated at this point. Use press #N.",
+        "Nessun controllo attivabile in questo punto. Usa press #N."
+    ))?;
     if controls.next().is_some() {
-        return Err("ambiguous point; specify press #N".into());
+        return Err(tr!(
+            "Several controls overlap here. Use press #N.",
+            "Più controlli si sovrappongono in questo punto. Usa press #N."
+        )
+        .into());
     }
     Ok(first)
 }
@@ -484,13 +556,17 @@ pub(super) fn execute_action(
         return Ok(format!("[{}] simulated", mode.as_str()));
     }
     if mode == Mode::Background && observation.private.is_none() {
-        return Err("background mode requires a bound private target app".into());
+        return Err(tr!(
+            "Select a private app to use Background mode.",
+            "Seleziona un’app privata per usare la modalità Background."
+        )
+        .into());
     }
     let element = |id: u32| {
         elements
             .iter()
             .find(|e| e.id == id)
-            .ok_or("unknown element id")
+            .ok_or(tr!("Unknown element ID", "ID elemento sconosciuto"))
     };
     match action {
         Action::Wait { ms } => {
@@ -505,7 +581,11 @@ pub(super) fn execute_action(
         }
         Action::Open { target } => {
             if observation.private.is_some() {
-                return Err("cannot open external targets in private mode".into());
+                return Err(tr!(
+                    "Private mode blocks external targets.",
+                    "La modalità privata blocca l’apertura di destinazioni esterne."
+                )
+                .into());
             }
             return open_safe(target, cancel);
         }
@@ -526,12 +606,16 @@ pub(super) fn execute_action(
             let el = elements
                 .iter()
                 .find(|e| e.focused && e.role == "field")
-                .ok_or("no focused editable control; use type #N to set the field value")?;
+                .ok_or(tr!("No editable field has focus. Use type #N to set a field’s value.", "Nessun campo modificabile ha il focus. Usa type #N per impostare il valore del campo."))?;
             return ax::act_on_element(el, observation, Some(text), false, cancel);
         }
         Action::Type { text } => validate_drive_text(text)?,
         _ if mode == Mode::Background => {
-            return Err("Background supports UIA press #N and type #N only".into());
+            return Err(tr!(
+                "Background supports only press #N and type #N through UI Automation.",
+                "Background supporta solo press #N e type #N tramite UI Automation."
+            )
+            .into());
         }
         _ => {}
     }
@@ -586,12 +670,22 @@ fn drive(
             let point = match (x, y) {
                 (Some(px), Some(py)) => checked_point(observation, *px, *py)?,
                 (None, None) => scroll_point(observation)?,
-                _ => return Err("scroll requires both coordinates or neither".into()),
+                _ => {
+                    return Err(tr!(
+                        "For scroll, provide both coordinates or omit both.",
+                        "Per scroll, specifica entrambe le coordinate oppure omettile entrambe."
+                    )
+                    .into());
+                }
             };
             let mut batch = vec![move_to(point)?];
             for (amount, axis) in [(*dy, MOUSEEVENTF_WHEEL), (*dx, MOUSEEVENTF_HWHEEL)] {
                 if !amount.is_finite() {
-                    return Err("invalid scroll amount".into());
+                    return Err(tr!(
+                        "Invalid scroll amount",
+                        "Distanza di scorrimento non valida"
+                    )
+                    .into());
                 }
                 let delta = (amount.clamp(-120., 120.) * 40.).round() as i32;
                 if delta != 0 {
@@ -609,10 +703,18 @@ fn drive(
         Action::Press { keys } => {
             let vks: Vec<VIRTUAL_KEY> = keys
                 .iter()
-                .map(|k| key_to_vk(k).ok_or_else(|| format!("unsupported key {k:?}")))
+                .map(|k| {
+                    key_to_vk(k).ok_or_else(|| {
+                        tr_format!("Unsupported key {k:?}", "Tasto {k:?} non supportato")
+                    })
+                })
                 .collect::<Result<_, _>>()?;
             if vks.is_empty() || vks.len() > 8 {
-                return Err("invalid key chord".into());
+                return Err(tr!(
+                    "Invalid key combination",
+                    "Combinazione di tasti non valida"
+                )
+                .into());
             }
             keyboard_target(observation, cancel)?;
             send(&key_sequence(&vks))?;
@@ -624,7 +726,7 @@ fn drive(
                 checked_point(observation, x, y)?;
                 send(&[mouse(MOUSEEVENTF_LEFTDOWN)])?;
             } else {
-                let vk = key_to_vk(key).ok_or("unsupported key")?;
+                let vk = key_to_vk(key).ok_or(tr!("Unsupported key", "Tasto non supportato"))?;
                 keyboard_target(observation, cancel)?;
                 send(&[key_input(vk, 0, KEYBD_EVENT_FLAGS(0))])?;
             }
@@ -637,7 +739,10 @@ fn drive(
                 let button = if key == "mouse" {
                     Held::Left
                 } else {
-                    Held::Key(key_to_vk(key).ok_or("unsupported key")?, 0)
+                    Held::Key(
+                        key_to_vk(key).ok_or(tr!("Unsupported key", "Tasto non supportato"))?,
+                        0,
+                    )
                 };
                 let mut held = HELD.lock().unwrap();
                 if held.contains(&button) {
@@ -646,7 +751,11 @@ fn drive(
             }
             Ok(format!("released {key}"))
         }
-        _ => Err("unsupported Windows action".into()),
+        _ => Err(tr!(
+            "Unsupported Windows action",
+            "Azione non supportata su Windows"
+        )
+        .into()),
     }
 }
 
@@ -715,7 +824,7 @@ mod tests {
                 &AtomicBool::new(false),
             )
             .unwrap_err();
-            assert!(err.contains("azioni separate"));
+            assert!(err.contains(tr!("separate actions", "azioni separate")));
         }
     }
 

@@ -176,8 +176,8 @@ async fn routing_reports_legacy_and_declared_models_and_preserves_explicit_fallb
     let requests = server.await.unwrap();
     let mut ids = std::collections::HashSet::new();
     for (request, (model, status, note)) in requests.iter().zip([
-        ("demo", "503", "modello non dichiarato"),
-        ("backup", "200", "modello confermato dal server"),
+        ("demo", "503", "model not reported"),
+        ("backup", "200", "model confirmed by server"),
     ]) {
         assert!(request.starts_with(&format!(
             "POST /v1/models/{model}:streamGenerateContent?alt=sse "
@@ -270,7 +270,7 @@ async fn rejected_routes_authentication_and_filters_stop_the_chain() {
         };
         assert!(!log.contains("synthetic"));
         if status.contains("X-GemRouter-") {
-            assert!(log.contains("rifiutato"));
+            assert!(log.contains("rejected"));
         }
         assert!(rx.try_recv().is_err(), "unexpected retry");
         server.await.unwrap();
@@ -290,7 +290,7 @@ async fn silent_switch_after_valid_headers_invalidates_the_entire_stream() {
     assert!(routing::terminal(&error));
     assert!(matches!(rx.try_recv(), Ok(BrainEvent::Log(_))));
     assert!(
-        matches!(rx.try_recv(),Ok(BrainEvent::Log(log)) if log.contains("rifiutato") && log.contains("gemini-3.1-flash-lite"))
+        matches!(rx.try_recv(),Ok(BrainEvent::Log(log)) if log.contains("rejected") && log.contains("gemini-3.1-flash-lite"))
     );
     assert!(rx.try_recv().is_err());
     server.await.unwrap();
@@ -383,7 +383,11 @@ pub(super) fn opt_in_profile() -> Result<(KestrelConfig, KestrelSecrets), String
     if std::env::var("KESTREL_TEST_GEMROUTER").as_deref() != Ok("1") {
         return Err("Set KESTREL_TEST_GEMROUTER=1 to run this remote test".into());
     }
-    import_gemrouter_dir(&default_gemrouter_dir())
+    let (mut cfg, keys) = import_gemrouter_dir(&default_gemrouter_dir())?;
+    // Both the prerecorded speech and the Live questions use Italian.
+    cfg.language = kestrel_protocol::Language::Italian;
+    cfg.stt_language = "it".into();
+    Ok((cfg, keys))
 }
 
 #[tokio::test]

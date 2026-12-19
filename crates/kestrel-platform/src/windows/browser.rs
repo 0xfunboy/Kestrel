@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use kestrel_protocol::{DisplayInfo, ProcessIdentity, WindowSummary};
+use kestrel_protocol::{DisplayInfo, ProcessIdentity, WindowSummary, tr, tr_format};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -16,7 +16,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::probe::{self, WindowToken};
 use crate::Browser;
 
-const CHANGED: &str = "La finestra del browser è cambiata. Chiusura annullata.";
+fn changed() -> &'static str {
+    tr!(
+        "The browser window changed. Close request cancelled.",
+        "La finestra del browser è cambiata. Chiusura annullata."
+    )
+}
 
 impl Browser {
     fn matches_executable(self, name: &str) -> bool {
@@ -33,7 +38,11 @@ impl Browser {
 
 fn running(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
-        return Err("Chiusura del browser annullata.".into());
+        return Err(tr!(
+            "Browser close request cancelled.",
+            "Chiusura del browser annullata."
+        )
+        .into());
     }
     Ok(())
 }
@@ -57,7 +66,11 @@ fn select(
 ) -> Result<WindowToken, String> {
     let display = displays.iter().find(|display| display.id == display_id);
     if private_target.is_none() && display.is_none() {
-        return Err("Lo schermo selezionato non è disponibile.".into());
+        return Err(tr!(
+            "The selected display is unavailable.",
+            "Lo schermo selezionato non è disponibile."
+        )
+        .into());
     }
     let mut candidates = windows.iter().filter_map(|window| {
         if !browser.matches_executable(&window.exe_name) {
@@ -76,10 +89,14 @@ fn select(
     });
     let name = browser.name();
     let candidate = candidates.next().ok_or_else(|| {
-        format!("Nessuna finestra di {name} visibile e identificabile nella selezione corrente.")
+        tr_format!(
+            "No visible {name} window could be identified in the current selection.",
+            "Nessuna finestra di {name} visibile e identificabile nella selezione corrente."
+        )
     })?;
     if candidates.next().is_some() {
-        return Err(format!(
+        return Err(tr_format!(
+            "Several {name} windows match. Leave only the window you want to close visible.",
             "Più finestre di {name} nella selezione. Lascia visibile solo quella da chiudere."
         ));
     }
@@ -93,8 +110,13 @@ fn resolve(
 ) -> Result<WindowToken, String> {
     // Enumerate without reading any titles, restricted to the selected PID
     // in private mode. Ask only whether a browser window has a caption.
-    let mut windows = probe::visible_windows(false, private_target.map(|t| t.pid))
-        .map_err(|_| "Impossibile verificare le finestre del browser.")?;
+    let mut windows =
+        probe::visible_windows(false, private_target.map(|t| t.pid)).map_err(|_| {
+            tr!(
+                "Cannot verify the browser windows.",
+                "Impossibile verificare le finestre del browser."
+            )
+        })?;
     windows.retain(|w| {
         browser.matches_executable(&w.exe_name)
             && w.rect[2] >= 24.
@@ -134,7 +156,7 @@ pub(super) fn close(
     let token = resolve(browser, display_id, private_target)?;
     running(cancel)?;
     if resolve(browser, display_id, private_target)? != token {
-        return Err(CHANGED.into());
+        return Err(changed().into());
     }
     request_close(browser, token, cancel)
 }
@@ -146,14 +168,14 @@ fn request_close(
 ) -> Result<String, String> {
     let name = browser.name();
     let window = token.handle();
-    let image = probe::process_image_path(token.pid).ok_or(CHANGED)?;
+    let image = probe::process_image_path(token.pid).ok_or(changed())?;
     #[cfg(not(test))]
     if !image
         .rsplit(['\\', '/'])
         .next()
         .is_some_and(|file| browser.matches_executable(file))
     {
-        return Err(CHANGED.into());
+        return Err(changed().into());
     }
     // No unit-test binary can send WM_CLOSE to a real browser.
     #[cfg(test)]
@@ -163,28 +185,38 @@ fn request_close(
         return Err("Destinazione di prova non valida.".into());
     }
     if !is_main_window(window) {
-        return Err(format!(
+        return Err(tr_format!(
+            "Check the main {name} window and any open dialogs before trying again.",
             "Controlla la finestra principale di {name} ed eventuali dialoghi aperti prima di riprovare."
         ));
     }
-    token.verify().map_err(|_| CHANGED)?;
+    token.verify().map_err(|_| changed())?;
     running(cancel)?;
     // Post once. A browser may show its own save/exit prompt. Never confirm
     // it, retry, send global keys, or interpret a queued message as success.
-    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }
-        .map_err(|_| format!("Windows ha rifiutato la richiesta di chiusura di {name}."))?;
+    unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|_| {
+        tr_format!(
+            "Windows rejected the request to close {name}.",
+            "Windows ha rifiutato la richiesta di chiusura di {name}."
+        )
+    })?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if !unsafe { IsWindow(Some(window)).as_bool() } {
-            return Ok(format!("La finestra di {name} è stata chiusa."));
+            return Ok(tr_format!(
+                "The {name} window closed.",
+                "La finestra di {name} è stata chiusa."
+            ));
         }
         if cancel.load(Ordering::SeqCst) {
-            return Err(format!(
+            return Err(tr_format!(
+                "Kestrel asked {name} to close. Verification was interrupted.",
                 "Richiesta di chiusura inviata a {name}. Verifica interrotta."
             ));
         }
         if Instant::now() >= deadline {
-            return Err(format!(
+            return Err(tr_format!(
+                "Kestrel asked {name} to close but could not verify the result. Check for a confirmation prompt.",
                 "Chiusura richiesta a {name} ma non verificata. Controlla se è in attesa di conferma."
             ));
         }
@@ -306,7 +338,7 @@ mod tests {
         assert!(
             close(Browser::Opera, 1, None, &AtomicBool::new(true))
                 .unwrap_err()
-                .contains("annullata")
+                .contains(tr!("cancelled", "annullata"))
         );
     }
 }
